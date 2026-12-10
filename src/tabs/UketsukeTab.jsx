@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "../supabaseClient.js";
+import OfficeLogin from "../OfficeLogin.jsx";
+import { rowFromDb, ensureIds, diffSheet, isEmptyDiff, applyDiff, invertDiff, toRpcArgs, mergeRow, mergeSnapshot, sortByPos, stripMeta, uuid } from "../ukSync.js";
 import { COLORS, Card, Modal, SectionTitle, castFullName, kanaNormalize, castShops, castClass, castClassForShop, castRewardRank, castSalaryCondition, isoDate } from "../shared.jsx";
 
 // ============================================================
@@ -74,6 +77,17 @@ const BG_SWATCHES = ["", "#FFFF00", "#FFD966", "#F4B183", "#FF7C80", "#A9D18E", 
 const TEXT_SWATCHES = ["", "#000000", "#C00000", "#1F4E9C", "#FFFFFF", "#7F6000"];
 
 // セルをクリックで選択・右クリックでコンテキストメニューを開くためのイベントハンドラを返す
+// 他の人が編集中のセル(「行番号:項目」→{name,color})。UketsukeTab が描画のたびに更新する
+let PEER_CELLS = {};
+const PEER_COLORS = ["#E4572E", "#17A398", "#7B5EA7", "#D4A017", "#2E86AB", "#C44569", "#4C9F38", "#8D6E63"];
+const peerColorOf = (key) => { let h = 0; for (const ch of String(key)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PEER_COLORS[h % PEER_COLORS.length]; };
+const peerOutline = (cellKey, selected) => {
+  if (selected) return `2px solid ${COLORS.accent}`;
+  const p = PEER_CELLS[cellKey];
+  return p ? `2px solid ${p.color}` : "none";
+};
+const peerTitle = (cellKey) => (PEER_CELLS[cellKey] ? `${PEER_CELLS[cellKey].name}さんが編集中` : undefined);
+
 function useCellSelect(cellKey, onSelect, onContextMenuOpen) {
   return {
     onClick: () => onSelect(cellKey),
@@ -102,7 +116,7 @@ function Cell({ value, onChange, width, align = "center", bg, color, bold, fontS
   const finalColor = customStyle?.color || color || COLORS.textMain;
   const finalBold = customStyle?.bold || bold;
   return (
-    <input data-cell={cellKey}
+    <input data-cell={cellKey} title={peerTitle(cellKey)}
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
@@ -111,7 +125,7 @@ function Cell({ value, onChange, width, align = "center", bg, color, bold, fontS
       style={{
         width, minWidth: width, maxWidth: width, boxSizing: "border-box",
         padding: "3px 4px", border: "none", borderRight: `1px solid ${COLORS.border}`,
-        outline: selected ? `2px solid ${COLORS.accent}` : "none", outlineOffset: -2,
+        outline: peerOutline(cellKey, selected), outlineOffset: -2,
         background: finalBg, color: finalColor,
         fontWeight: finalBold ? 700 : 400, fontSize, textAlign: align,
         fontFamily: mono ? "'JetBrains Mono', monospace" : "inherit",
@@ -129,7 +143,7 @@ function WrapCell({ value, onChange, width, color, fontSize = 10.5, customStyle,
   const finalColor = customStyle?.color || color || COLORS.textMain;
   const finalBold = customStyle?.bold;
   return (
-    <textarea data-cell={cellKey}
+    <textarea data-cell={cellKey} title={peerTitle(cellKey)}
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
       onClick={() => onSelect && onSelect(cellKey)}
@@ -138,7 +152,7 @@ function WrapCell({ value, onChange, width, color, fontSize = 10.5, customStyle,
       style={{
         width, minWidth: width, maxWidth: width, height: "100%", boxSizing: "border-box",
         padding: "3px 4px", border: "none", borderRight: `1px solid ${COLORS.border}`,
-        outline: selected ? `2px solid ${COLORS.accent}` : "none", outlineOffset: -2,
+        outline: peerOutline(cellKey, selected), outlineOffset: -2,
         background: finalBg, color: finalColor,
         fontWeight: finalBold ? 700 : 400, fontSize, textAlign: "left", lineHeight: 1.4,
         fontFamily: "inherit", resize: "none",
@@ -177,7 +191,7 @@ function AutoCompleteCell({ value, onChange, options, width, bg, color, bold, fo
         style={{
           width, minWidth: width, maxWidth: width, boxSizing: "border-box",
           padding: "2px 3px", border: "none", borderRight: `1px solid ${COLORS.border}`,
-          outline: selected ? `2px solid ${COLORS.accent}` : "none", outlineOffset: -2,
+          outline: peerOutline(cellKey, selected), outlineOffset: -2,
           background: finalBg, color: value ? finalColor : "#B7C2D0",
           fontWeight: finalBold ? 700 : 400, fontSize, textAlign: "center",
           height: "100%", cursor: "pointer",
@@ -227,7 +241,7 @@ function SelCell({ value, onChange, options, width, bg, color, bold, fontSize = 
   const finalColor = customStyle?.color || color || COLORS.textMain;
   const finalBold = customStyle?.bold || bold;
   return (
-    <select data-cell={cellKey}
+    <select data-cell={cellKey} title={peerTitle(cellKey)}
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
       onClick={() => onSelect && onSelect(cellKey)}
@@ -235,7 +249,7 @@ function SelCell({ value, onChange, options, width, bg, color, bold, fontSize = 
       style={{
         width, minWidth: width, maxWidth: width, boxSizing: "border-box",
         padding: "2px 2px", border: "none", borderRight: `1px solid ${COLORS.border}`,
-        outline: selected ? `2px solid ${COLORS.accent}` : "none", outlineOffset: -2,
+        outline: peerOutline(cellKey, selected), outlineOffset: -2,
         background: finalBg, color: finalColor,
         fontWeight: finalBold ? 700 : 400, fontSize, textAlign: "center",
         fontFamily: mono ? "'JetBrains Mono', monospace" : "inherit",
@@ -328,13 +342,24 @@ function EntrySec({ title, children }) {
 export function UketsukeTab({ casts, courses, options, drivers, transportFees, myName }) {
   const [sheetKey, setSheetKey] = useState("hitozuma");
   const [dateStr, setDateStr] = useState(isoDate(new Date()));
-  const [sheet, setSheet] = useState(emptySheet());
+  const [sheet, setSheetState] = useState(emptySheet());
   const [loaded, setLoaded] = useState(false);
   const [msg, setMsg] = useState("");
-  // 元に戻す(Undo)用の履歴。自分(myName)が行った変更だけを記録し、他人の変更を巻き戻さないようにする。
-  // シート・日付を切り替えたら別の表になるのでリセットする。
+  const [session, setSession] = useState(undefined); // undefined=確認中 / null=未ログイン
+  const [peers, setPeers] = useState([]); // 同じ表を開いている他の人 [{key,name,color,cell}]
+  const sheetRef = useRef(sheet);   // 画面に表示している最新のシート
+  const baseRef = useRef(sheet);    // サーバーと一致していると考えているシート(差分の基準)
+  const sidRef = useRef("");        // 開いている表のID 例 "hitozuma:2026-12-10"
+  const loadSeq = useRef(0);
+  const flushTimer = useRef(null);
+  const flushChain = useRef(Promise.resolve());
+  const channelRef = useRef(null);
+  const clientId = useRef(uuid()).current;
+  const by = `${myName || "本部"}|${clientId}`;
+  const setSheet = (next) => { sheetRef.current = next; setSheetState(next); };
+  // 元に戻す(Undo)/やり直し(Redo)用の履歴。自分の変更の「前/後」を持ち、その差分だけを取り消す(他の人の変更は巻き込まない)。
   const undoStackRef = useRef([]);
-  const redoStackRef = useRef([]); // やり直し(Ctrl+Y)用
+  const redoStackRef = useRef([]);
   const [canUndo, setCanUndo] = useState(false);
   const topScrollRef = useRef(null);
   const bodyScrollRef = useRef(null);
@@ -351,67 +376,216 @@ export function UketsukeTab({ casts, courses, options, drivers, transportFees, m
     if (topScrollRef.current) topScrollRef.current.scrollLeft = e.target.scrollLeft;
     syncingRef.current = false;
   };
+  const flash = (t, ms = 1200) => { setMsg(t); setTimeout(() => setMsg(""), ms); };
 
-  // シートの読み込み(シート・日付切替時、および手動更新ボタンから呼ぶ)
-  const reloadSheet = () => {
-    setLoaded(false);
-    fetch(`/api/state?key=uketsuke:${sheetKey}:${dateStr}`).then((r) => r.json()).then((d) => {
-      if (d && d.value && d.value.rows) setSheet(d.value);
-      else setSheet(emptySheet());
-      setLoaded(true);
-    }).catch(() => { setSheet(emptySheet()); setLoaded(true); });
-  };
+  // ---- ログイン状態 ----
   useEffect(() => {
-    reloadSheet();
+    supabase.auth.getSession().then(({ data }) => setSession(data.session || null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s || null));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // ---- サーバーから表を取得(createがtrueなら、無い場合は旧データの取り込み or 空の表を作る) ----
+  const fetchServerSheet = async (sid, create) => {
+    const getRows = () => supabase.from("uketsuke_rows").select("id,pos,data").eq("sheet_key", sid).order("pos");
+    let { data: rows, error } = await getRows();
+    if (error) throw error;
+    if (!rows.length && create) {
+      let imported = 0;
+      try { // 旧システム(Upstash)に保存されたその日の表があれば取り込む(初回のみ)
+        const d = await fetch(`/api/state?key=uketsuke:${sid}`).then((r) => r.json());
+        if (d?.value?.rows?.length) {
+          const r = await supabase.rpc("uk_import_sheet", { p_sheet_key: sid, p_header: d.value.header || {}, p_rows: d.value.rows.map(stripMeta) });
+          if (!r.error) imported = r.data || 0;
+        }
+      } catch { /* 取り込みできなくても空の表で開く */ }
+      if (!imported) {
+        const r = await supabase.rpc("uk_init_sheet", { p_sheet_key: sid, p_count: ROWS });
+        if (r.error) throw r.error;
+      }
+      ({ data: rows, error } = await getRows());
+      if (error) throw error;
+    }
+    if (!rows.length) return null;
+    const hq = await supabase.from("uketsuke_headers").select("data").eq("sheet_key", sid).maybeSingle();
+    let header = hq.data?.data || {};
+    if (create && Object.keys(header).length === 0) { // 上部欄の既定値を初回だけ保存する
+      header = emptySheet().header;
+      await supabase.rpc("uk_patch_header", { p_sheet_key: sid, p_patch: header });
+    }
+    return { rows: rows.map((r) => rowFromDb(r, emptyRow)), header };
+  };
+
+  const loadSheet = async () => {
+    const seq = ++loadSeq.current;
+    const sid = `${sheetKey}:${dateStr}`;
+    setLoaded(false);
+    try {
+      const sv = await fetchServerSheet(sid, true);
+      if (seq !== loadSeq.current) return;
+      const sh = { header: { ...emptySheet().header, ...(sv?.header || {}) }, rows: sortByPos(sv?.rows || []) };
+      sidRef.current = sid;
+      baseRef.current = sh;
+      setSheet(sh);
+      setLoaded(true);
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      setMsg("読み込みに失敗しました。更新ボタンを押してください");
+      setLoaded(true);
+    }
+  };
+  // 手動更新・再接続時: 自分の未保存の変更は残したまま、サーバーの最新状態を取り込む
+  const reloadSheet = async (silent) => {
+    const sid = sidRef.current;
+    if (!sid) { loadSheet(); return; }
+    try {
+      const sv = await fetchServerSheet(sid, false);
+      if (!sv || sid !== sidRef.current) return;
+      const m = mergeSnapshot(sheetRef.current, baseRef.current, sv.rows, { ...emptySheet().header, ...sv.header });
+      baseRef.current = m.base;
+      setSheet(m.sheet);
+      if (silent !== true) flash("最新の状態に更新しました");
+    } catch { if (silent !== true) setMsg("更新に失敗しました"); }
+  };
+
+  // ---- 保存: 基準(base)との差分だけをまとめて1回で送る ----
+  const flushNow = async () => {
+    const sid = sidRef.current;
+    const snapshot = sheetRef.current, base = baseRef.current;
+    if (!sid) return;
+    const diff = diffSheet(base, snapshot);
+    if (isEmptyDiff(diff)) return;
+    const args = toRpcArgs(diff, base.rows);
+    const { error } = await supabase.rpc("uk_apply", { p_sheet_key: sid, p_by: by, ...args });
+    if (error) {
+      setMsg("保存に失敗しました。再試行します…");
+      clearTimeout(flushTimer.current);
+      flushTimer.current = setTimeout(scheduleFlushNow, 3000);
+      return;
+    }
+    if (sid !== sidRef.current) return; // 送信中に別の表へ切り替えた
+    // 送信できた内容を基準に反映。サーバーで確定した並び順(_pos)も揃える
+    const posOf = new Map();
+    diff.inserts.forEach((r, i) => posOf.set(r._id, args.p_inserts[i].pos));
+    if (diff.order) diff.order.forEach((id, i) => posOf.set(id, i + 1));
+    const fixPos = (sh) => (posOf.size ? { ...sh, rows: sh.rows.map((r) => (posOf.has(r._id) ? { ...r, _pos: posOf.get(r._id) } : r)) } : sh);
+    baseRef.current = fixPos(applyDiff(baseRef.current, diff));
+    if (posOf.size) setSheet(fixPos(sheetRef.current));
+    flash("保存しました");
+  };
+  const scheduleFlushNow = () => { flushChain.current = flushChain.current.then(flushNow).catch(() => {}); };
+  const scheduleFlush = () => {
+    clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(scheduleFlushNow, 350);
+  };
+
+  // シート・日付・ログイン状態が変わったら読み込み直し。表を離れるときは未保存の変更を先に送る。
+  useEffect(() => {
+    if (!session) return undefined;
+    loadSheet();
     undoStackRef.current = [];
     redoStackRef.current = [];
     setCanUndo(false);
+    return () => { clearTimeout(flushTimer.current); scheduleFlushNow(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheetKey, dateStr]);
+  }, [sheetKey, dateStr, session?.user?.id]);
 
-  // 保存(デバウンス)。変更前の状態を、自分の名前つきで履歴に積んでからサーバーに保存する。
-  const save = (next) => {
-    undoStackRef.current = [...undoStackRef.current, { sheet, staffName: myName || "" }].slice(-20); // 直近20件まで保持
-    redoStackRef.current = []; // 新しく入力したら、やり直しの履歴は消す(Excelと同じ)
-    setCanUndo(true);
-    setSheet(next);
-    clearTimeout(window.__uketsukeTimer);
-    window.__uketsukeTimer = setTimeout(() => {
-      fetch(`/api/state?key=uketsuke:${sheetKey}:${dateStr}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: next }) })
-        .then(() => { setMsg("保存しました"); setTimeout(() => setMsg(""), 1200); })
-        .catch(() => setMsg("保存に失敗しました"));
-    }, 600);
-  };
-
-  // 元に戻す：履歴を新しい方から遡り、自分(myName)が行った変更の「直前の状態」まで一気に戻す。
-  // 途中に他人の変更が挟まっていても、そのセルの値は自分の変更分だけ元に戻し、他人の変更は保持したいところだが、
-  // シート全体のスナップショット方式のため、実務上は「自分の最後の操作を取り消す」単位で提供する。
-  const undoLastChange = () => {
-    const stack = undoStackRef.current;
-    // 履歴を末尾から見て、自分(myName)が行った変更を1件見つけて、そのときの「変更前の状態」に戻す
-    for (let i = stack.length - 1; i >= 0; i--) {
-      if (stack[i].staffName === (myName || "")) {
-        // 自分の変更より後に他のスタッフの変更が挟まっている場合、シート全体を戻す都合上その変更も一緒に消えてしまう。
-        // 誤って他人の作業を消さないよう、その場合だけ確認を挟む。
-        const others = stack.slice(i + 1).filter((h) => h.staffName && h.staffName !== myName);
-        if (others.length > 0) {
-          const names = [...new Set(others.map((h) => h.staffName))].join("・");
-          if (!window.confirm(`あなたの変更を取り消すと、その後に${names}さんが行った変更も一緒に取り消されます。よろしいですか？`)) return;
-        }
-        const restored = stack[i].sheet;
-        redoStackRef.current = [...redoStackRef.current, { sheet }].slice(-20); // 今の状態をやり直し用に退避
-        undoStackRef.current = stack.slice(0, i);
-        setCanUndo(undoStackRef.current.some((h) => h.staffName === (myName || "")));
-        setSheet(restored);
-        clearTimeout(window.__uketsukeTimer);
-        fetch(`/api/state?key=uketsuke:${sheetKey}:${dateStr}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: restored }) })
-          .then(() => { setMsg("元に戻しました"); setTimeout(() => setMsg(""), 1200); })
-          .catch(() => setMsg("元に戻す処理に失敗しました"));
+  // ---- リアルタイム受信(他の人の変更を取り込む) + 編集中セルの共有(Presence) ----
+  useEffect(() => {
+    if (!session || !loaded) return undefined;
+    const sid = `${sheetKey}:${dateStr}`;
+    if (sid !== sidRef.current) return undefined;
+    const apply = (sh, base) => { baseRef.current = base; setSheet(sh); };
+    const insertSorted = (rows, row) => {
+      const i = rows.findIndex((r) => Number(r._pos) > Number(row._pos));
+      return i < 0 ? [...rows, row] : [...rows.slice(0, i), row, ...rows.slice(i)];
+    };
+    const onRow = (payload) => {
+      const cur = sheetRef.current, base = baseRef.current;
+      if (payload.eventType === "DELETE") {
+        const id = payload.old?.id;
+        if (!id || !base.rows.some((r) => r._id === id)) return;
+        apply({ ...cur, rows: cur.rows.filter((r) => r._id !== id) }, { ...base, rows: base.rows.filter((r) => r._id !== id) });
         return;
       }
-    }
-    setMsg("元に戻せる自分の変更がありません");
-    setTimeout(() => setMsg(""), 1500);
+      const nr = payload.new;
+      if (!nr || nr.sheet_key !== sid) return;
+      const remote = rowFromDb(nr, emptyRow);
+      const brow = base.rows.find((r) => r._id === remote._id);
+      const lrow = cur.rows.find((r) => r._id === remote._id);
+      if (!brow) { // 他の人が追加した行(自分の追加の反射は lrow があるので base にだけ入れる)
+        apply(lrow ? cur : { ...cur, rows: insertSorted(cur.rows, remote) }, { ...base, rows: insertSorted(base.rows, remote) });
+        return;
+      }
+      const posChanged = Number(remote._pos) !== Number(brow._pos);
+      if (!posChanged && nr.updated_by === by) return; // 自分の保存の反射は無視
+      const merged = lrow ? mergeRow(lrow, brow, remote) : remote;
+      let sRows = cur.rows.map((r) => (r._id === remote._id ? merged : r));
+      let bRows = base.rows.map((r) => (r._id === remote._id ? remote : r));
+      if (posChanged) { sRows = sortByPos(sRows); bRows = sortByPos(bRows); }
+      apply({ ...cur, rows: sRows }, { ...base, rows: bRows });
+    };
+    const onHeader = (payload) => {
+      const nd = payload.new?.data;
+      if (!nd || payload.new.sheet_key !== sid) return;
+      const cur = sheetRef.current, base = baseRef.current;
+      const header = { ...nd };
+      for (const k of new Set([...Object.keys(cur.header || {}), ...Object.keys(base.header || {})])) {
+        if (JSON.stringify(cur.header?.[k]) !== JSON.stringify(base.header?.[k])) { if (cur.header?.[k] === undefined) delete header[k]; else header[k] = cur.header[k]; }
+      }
+      apply({ ...cur, header }, { ...base, header: { ...nd } });
+    };
+    let first = true;
+    const ch = supabase.channel(`uk:${sid}`, { config: { presence: { key: clientId } } })
+      .on("postgres_changes", { event: "*", schema: "public", table: "uketsuke_rows", filter: `sheet_key=eq.${sid}` }, onRow)
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "uketsuke_rows" }, onRow)
+      .on("postgres_changes", { event: "*", schema: "public", table: "uketsuke_headers", filter: `sheet_key=eq.${sid}` }, onHeader)
+      .on("presence", { event: "sync" }, () => {
+        const st = ch.presenceState();
+        setPeers(Object.entries(st).filter(([k]) => k !== clientId).map(([k, v]) => ({ key: k, ...(v[v.length - 1] || {}) })));
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          ch.track({ name: myName || "本部", color: peerColorOf(myName || clientId), cell: null });
+          if (!first) reloadSheet(true); // 接続が切れて復帰したときは取りこぼしを補う
+          first = false;
+        }
+      });
+    channelRef.current = ch;
+    const onVisible = () => { if (document.visibilityState === "visible") reloadSheet(true); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      channelRef.current = null;
+      setPeers([]);
+      supabase.removeChannel(ch);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, session?.user?.id, sheetKey, dateStr]);
+
+  // 変更を反映して保存予約(履歴には「変更前/変更後」を積む)
+  const save = (next) => {
+    const withIds = { ...next, rows: ensureIds(next.rows) };
+    const cur = sheetRef.current;
+    if (isEmptyDiff(diffSheet(cur, withIds))) { setSheet(withIds); return; }
+    undoStackRef.current = [...undoStackRef.current, { before: cur, after: withIds }].slice(-30);
+    redoStackRef.current = [];
+    setCanUndo(true);
+    setSheet(withIds);
+    scheduleFlush();
+  };
+
+  // 元に戻す: 自分の直前の変更だけを取り消す(その後に他の人が変更した内容は残る)
+  const undoLastChange = () => {
+    const stack = undoStackRef.current;
+    const e = stack[stack.length - 1];
+    if (!e) { flash("元に戻せる自分の変更がありません", 1500); return; }
+    undoStackRef.current = stack.slice(0, -1);
+    redoStackRef.current = [...redoStackRef.current, e].slice(-30);
+    setCanUndo(undoStackRef.current.length > 0);
+    setSheet(applyDiff(sheetRef.current, invertDiff(e.before, e.after)));
+    scheduleFlush();
+    flash("元に戻しました");
   };
 
   const setRow = (i, key, val) => {
@@ -454,6 +628,23 @@ export function UketsukeTab({ casts, courses, options, drivers, transportFees, m
   const [selectedCell, setSelectedCell] = useState(null); // "rowIdx:field"
   const [clipboard, setClipboard] = useState(null); // { value, styles }
   const [menu, setMenu] = useState(null); // { x, y, rowIdx, field }
+  // 自分が選んでいるセルを他の人に共有(色枠で見える)
+  useEffect(() => {
+    const ch = channelRef.current;
+    if (!ch) return;
+    const idx = selectedCell ? selectedCell.indexOf(":") : -1;
+    const row = idx > 0 ? sheetRef.current.rows[Number(selectedCell.slice(0, idx))] : null;
+    ch.track({ name: myName || "本部", color: peerColorOf(myName || clientId), cell: row ? `${row._id}:${selectedCell.slice(idx + 1)}` : null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCell]);
+  // 他の人の編集中セルを「行番号:項目」に変換(行が並び替えられても追従する)
+  PEER_CELLS = {};
+  for (const p of peers) {
+    if (!p.cell) continue;
+    const k = p.cell.indexOf(":");
+    const ri = sheet.rows.findIndex((r) => r._id === p.cell.slice(0, k));
+    if (ri >= 0) PEER_CELLS[`${ri}:${p.cell.slice(k + 1)}`] = { name: p.name, color: p.color };
+  }
 
   const selectCell = (cellKey) => setSelectedCell(cellKey);
   const openCellMenu = (rowIdx, field, x, y) => setMenu({ x, y, rowIdx, field });
@@ -530,16 +721,14 @@ export function UketsukeTab({ casts, courses, options, drivers, transportFees, m
   // Ctrl+Z : 元に戻す / Ctrl+Y・Ctrl+Shift+Z : やり直し / Ctrl+B : 太字 / Ctrl+S : 保存(自動保存の表示)
   // (Ctrl+A全選択・Ctrl+F検索などはブラウザの標準のまま)
   const redoLastChange = () => {
-    const last = redoStackRef.current[redoStackRef.current.length - 1];
-    if (!last) { setMsg("やり直せる操作がありません"); setTimeout(() => setMsg(""), 1500); return; }
+    const e = redoStackRef.current[redoStackRef.current.length - 1];
+    if (!e) { flash("やり直せる操作がありません", 1500); return; }
     redoStackRef.current = redoStackRef.current.slice(0, -1);
-    undoStackRef.current = [...undoStackRef.current, { sheet, staffName: myName || "" }].slice(-20);
+    undoStackRef.current = [...undoStackRef.current, e].slice(-30);
     setCanUndo(true);
-    setSheet(last.sheet);
-    clearTimeout(window.__uketsukeTimer);
-    fetch(`/api/state?key=uketsuke:${sheetKey}:${dateStr}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: last.sheet }) })
-      .then(() => { setMsg("やり直しました"); setTimeout(() => setMsg(""), 1200); })
-      .catch(() => setMsg("やり直しに失敗しました"));
+    setSheet(applyDiff(sheetRef.current, diffSheet(e.before, e.after)));
+    scheduleFlush();
+    flash("やり直しました");
   };
   useEffect(() => {
     const cellKeyOf = (el) => (el && el.getAttribute && el.getAttribute("data-cell")) || null;
@@ -920,12 +1109,18 @@ export function UketsukeTab({ casts, courses, options, drivers, transportFees, m
   // 1セットの高さ
   const ROW_H = 26;
 
+  if (session === undefined) return <div style={{ textAlign: "center", color: COLORS.textSub, padding: 40 }}>読み込み中…</div>;
+  if (!session) return <OfficeLogin title="受付表" />;
+
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 8 }}>
         <SectionTitle>受付表</SectionTitle>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: 12, color: COLORS.accent }}>{msg}</span>
+          {peers.map((p) => (
+            <span key={p.key} title={`${p.name}さんがこの表を開いています`} style={{ fontSize: 11, fontWeight: 700, color: p.color, whiteSpace: "nowrap" }}>● {p.name}</span>
+          ))}
           <button onClick={openNewEntry} style={{ padding: "7px 14px", borderRadius: 8, border: "none", background: COLORS.accent, color: "#FFF", fontWeight: 700, fontSize: 12.5, cursor: "pointer", whiteSpace: "nowrap" }}>＋ 新規受付</button>
           <button onClick={reloadSheet} style={{ padding: "7px 12px", borderRadius: 8, border: `1px solid ${COLORS.accent}`, background: "transparent", color: COLORS.accent, fontWeight: 700, fontSize: 12.5, cursor: "pointer", whiteSpace: "nowrap" }}>🔄 更新</button>
           <button onClick={undoLastChange} disabled={!canUndo} title="自分が行った直前の変更を取り消します(Ctrl+Z)"

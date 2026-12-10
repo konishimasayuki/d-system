@@ -1605,28 +1605,36 @@ export function castThreadId(castId) { return `cast_${castId}`; }
 
 export async function fetchThread(threadId) {
   try {
-    const r = await fetch(`/api/state?key=messages:${threadId}`);
+    const r = await fetch(`/api/messages?thread=${encodeURIComponent(threadId)}`);
     const d = await r.json();
-    return Array.isArray(d.value) ? d.value : [];
+    return Array.isArray(d.messages) ? d.messages : [];
   } catch (e) { return []; }
 }
 
-export async function saveThread(threadId, messages) {
+// 複数スレッドをまとめて取得(本部のメッセージ一覧用)。{ threadId: messages[] }
+export async function fetchThreads(threadIds) {
+  const out = Object.fromEntries(threadIds.map((t) => [t, []]));
   try {
-    await fetch(`/api/state?key=messages:${threadId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: messages }) });
+    for (let i = 0; i < threadIds.length; i += 150) {
+      const ids = threadIds.slice(i, i + 150);
+      const r = await fetch(`/api/messages?threads=${ids.map(encodeURIComponent).join(",")}`);
+      const d = await r.json();
+      Object.assign(out, d.threads || {});
+    }
   } catch (e) {}
+  return out;
 }
 
-// 新規メッセージを1件追加して保存する(from: "office" | "user")
-export async function sendMessage(threadId, messages, from, text) {
-  const msg = {
-    id: `m${Date.now()}${Math.floor(Math.random() * 1000)}`,
-    from, text, ts: new Date().toISOString(),
-    readByOffice: from === "office", // 本部が送った時点で本部側は既読
-    readByUser: from === "user",     // 本人が送った時点で本人側は既読
-  };
-  const next = [...messages, msg];
-  await saveThread(threadId, next);
+// 新規メッセージを1件追加して保存する(from: "office" | "user")。保存後の全メッセージを返す
+export async function sendMessage(threadId, messages, from, text, sender) {
+  let msg = null;
+  try {
+    const r = await fetch("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread: threadId, from, text, sender }) });
+    const d = await r.json();
+    msg = d.message || null;
+  } catch (e) {}
+  if (!msg) return messages; // 送信失敗時は変更しない
+  const next = messages.some((m) => m.id === msg.id) ? messages : [...messages, msg];
   if (from === "office") pushNotifyThread(threadId, text);
   return next;
 }
@@ -1639,20 +1647,28 @@ export function unreadCount(messages, viewpoint) {
 
 // 指定視点で全メッセージを既読にする
 export async function markThreadRead(threadId, messages, viewpoint) {
-  // messagesが空配列の場合、それが「本当に会話が無い」のか「取得失敗でたまたま空だった」のか呼び出し側では
-  // 区別できないことがある。安全のため、空配列を丸ごと保存し直すことはせず、既読フラグの更新のみ意味があるので
-  // 中身が無ければ何もしない(空でmarkThreadReadが呼ばれても既存の会話を消さない)。
   if (!Array.isArray(messages) || messages.length === 0) return messages || [];
   const key = viewpoint === "office" ? "readByOffice" : "readByUser";
   const next = messages.map((m) => ({ ...m, [key]: true }));
-  await saveThread(threadId, next);
+  try {
+    await fetch("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread: threadId, action: "read", viewpoint }) });
+  } catch (e) {}
   return next;
+}
+
+// 本部の未読件数 { threadId: 件数 }。サーバーが旧方式の間は null を返す
+export async function fetchOfficeUnreadCounts() {
+  try {
+    const r = await fetch("/api/messages?unread=office");
+    const d = await r.json();
+    return d.counts || null;
+  } catch (e) { return null; }
 }
 
 // 受付表データを取得する共通ヘルパー(管理画面・ポータル閲覧で共用)
 export async function fetchUketsukeSheet(sheetKey, dateStr) {
   try {
-    const r = await fetch(`/api/state?key=uketsuke:${sheetKey}:${dateStr}`);
+    const r = await fetch(`/api/uketsuke?sheet=${sheetKey}&date=${dateStr}`);
     const d = await r.json();
     return (d && d.value && d.value.rows) ? d.value : null;
   } catch (e) { return null; }

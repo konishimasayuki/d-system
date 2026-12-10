@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   COLORS, Card, SectionTitle, castFullName, castShops,
-  staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead,
+  staffThreadId, castThreadId, fetchThreads, fetchOfficeUnreadCounts, fetchThread, sendMessage, unreadCount, markThreadRead,
 } from "../shared.jsx";
+import { supabase } from "../supabaseClient.js";
+import OfficeLogin from "../OfficeLogin.jsx";
 
 // ============================================================
 // 本部側メッセージタブ
@@ -24,6 +26,16 @@ function fmtTime(ts) {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+// 旧システム(Upstash)に残っている過去メッセージを、この端末で1回だけSupabaseへ移行する(何度実行しても安全)
+async function ensureMigrated() {
+  try {
+    if (localStorage.getItem("msg_migrated_v1") === "1") return;
+    const r = await fetch("/api/messages?action=migrate", { method: "POST" });
+    const d = await r.json();
+    if (r.ok && !d.legacy) localStorage.setItem("msg_migrated_v1", "1");
+  } catch (e) { /* 次回また試す */ }
+}
+
 export function MessageTab({ drivers, casts }) {
   const [group, setGroup] = useState("staff");
   const [threads, setThreads] = useState({}); // threadId -> messages[]
@@ -31,6 +43,15 @@ export function MessageTab({ drivers, casts }) {
   const [activeId, setActiveId] = useState(null); // { kind: "staff"|"cast", personId }
   const [input, setInput] = useState("");
   const bottomRef = useRef(null);
+  const [session, setSession] = useState(undefined); // undefined=確認中 / null=未ログイン
+  const activeIdRef = useRef(null);
+  activeIdRef.current = activeId;
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session || null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, sess) => setSession(sess || null));
+    return () => sub.subscription.unsubscribe();
+  }, []);
 
   // 対象者一覧(グループごと)
   const people = group === "staff"
@@ -42,16 +63,41 @@ export function MessageTab({ drivers, casts }) {
     let cancelled = false;
     setLoaded(false);
     (async () => {
-      const entries = await Promise.all(people.map(async (p) => [p.threadId, await fetchThread(p.threadId)]));
+      if (session) await ensureMigrated();
+      const map = await fetchThreads(people.map((p) => p.threadId));
       if (cancelled) return;
-      const map = {};
-      entries.forEach(([tid, msgs]) => { map[tid] = msgs; });
       setThreads(map);
       setLoaded(true);
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group, drivers.length, casts.length]);
+  }, [group, drivers.length, casts.length, session?.user?.id]);
+
+  // リアルタイム受信: 相手からのメッセージ・既読の変更をその場で反映する
+  useEffect(() => {
+    if (!session) return undefined;
+    const toMsg = (r) => ({ id: r.id, from: r.from_kind, text: r.body, ts: r.created_at, readByOffice: r.read_by_office, readByUser: r.read_by_user });
+    const onChange = (payload) => {
+      const r = payload.new;
+      if (!r || !r.thread_id) return;
+      const m = toMsg(r);
+      setThreads((prev) => {
+        if (!(r.thread_id in prev)) return prev; // 表示中のグループ以外は対象外
+        const cur = prev[r.thread_id];
+        const exists = cur.some((x) => x.id === m.id);
+        return { ...prev, [r.thread_id]: exists ? cur.map((x) => (x.id === m.id ? m : x)) : [...cur, m] };
+      });
+      // 開いている会話に相手のメッセージが届いたら、その場で既読にする
+      if (payload.eventType === "INSERT" && m.from === "user" && r.thread_id === activeIdRef.current && document.visibilityState === "visible") {
+        markThreadRead(r.thread_id, [m], "office");
+        setThreads((prev) => ({ ...prev, [r.thread_id]: (prev[r.thread_id] || []).map((x) => ({ ...x, readByOffice: true })) }));
+      }
+    };
+    const ch = supabase.channel("office-messages")
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, onChange)
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [session?.user?.id]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end" }); }, [activeId, threads]);
 
@@ -87,6 +133,9 @@ export function MessageTab({ drivers, casts }) {
     const list = g === "staff" ? drivers.map((d) => staffThreadId(d.id)) : casts.filter((c) => castShops(c).includes(g)).map((c) => castThreadId(c.id));
     return list.reduce((a, tid) => a + unreadCount(threads[tid] || (g === group ? [] : []), "office"), 0);
   };
+
+  if (session === undefined) return <div style={{ textAlign: "center", color: COLORS.textSub, padding: 40 }}>読み込み中…</div>;
+  if (!session) return <OfficeLogin title="メッセージ" />;
 
   return (
     <div>
@@ -179,6 +228,8 @@ export async function fetchOfficeTotalUnread(drivers, casts) {
     ...drivers.map((d) => staffThreadId(d.id)),
     ...casts.map((c) => castThreadId(c.id)),
   ];
-  const threads = await Promise.all(ids.map((id) => fetchThread(id)));
-  return threads.reduce((a, msgs) => a + unreadCount(msgs, "office"), 0);
+  const counts = await fetchOfficeUnreadCounts();
+  if (counts) return ids.reduce((a, id) => a + (counts[id] || 0), 0); // 1回の問い合わせで集計
+  const threads = await fetchThreads(ids); // サーバーが旧方式の間のみ
+  return Object.values(threads).reduce((a, msgs) => a + unreadCount(msgs, "office"), 0);
 }

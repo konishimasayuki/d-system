@@ -22,6 +22,7 @@ import { DriverPage, CastMyPage } from "./tabs/FieldPages.jsx";
 import { SettingsTab, HotelForm } from "./tabs/SettingsTab.jsx";
 import { DriverScheduleTab } from "./tabs/StaffScheduleTab.jsx";
 import { UketsukeTab } from "./tabs/UketsukeTab.jsx";
+import { officeSignIn, officeSignOut } from "./officeAuth.js";
 import { MessageTab, fetchOfficeTotalUnread } from "./tabs/MessageTab.jsx";
 
 // ============================================================
@@ -112,10 +113,11 @@ function KanriLoginScreen({ staff, onLogin }) {
   const [id, setId] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
-  const submit = () => {
+  const submit = async () => {
     const match = staff.find((s) => s.loginId === id.trim() && s.password === pw.trim());
     if (!match) { setErr("IDまたはパスワードが違います。"); return; }
     setErr("");
+    await officeSignIn(id.trim(), pw.trim()); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
     onLogin(match.id);
   };
   return (
@@ -229,7 +231,7 @@ export default function KanriApp() {
     setTab(restrictedTarget); setMenuOpen(false); setRestrictedTarget(null);
   };
 
-  const logout = () => { setStaffId(null); clearKanriLogin(); setUnlockedTabs(new Set()); };
+  const logout = () => { setStaffId(null); clearKanriLogin(); setUnlockedTabs(new Set()); officeSignOut(); };
   const simulateCall = () => setCtiCustomer(customers[Math.floor(Math.random() * customers.length)]);
   const startQuote = (cust) => { setCtiCustomer(null); setQuoteCustomer(cust); };
 

@@ -926,7 +926,9 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
                       return (
                         <div key={dateStr}
                           style={{ width: 62, flexShrink: 0, padding: "4px 2px", textAlign: "center", borderLeft: `1px solid ${LINE}`, fontWeight: 700, color: isOff ? SUB : theme.accentDark, position: "relative", boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.3 }}>
-                          {isOff ? (
+                          {cell.text ? (
+                            <span style={{ fontSize: 9.5, wordBreak: "break-all", lineHeight: 1.2 }}>{cell.text}</span>
+                          ) : isOff ? (
                             <span style={{ fontSize: 9.5 }}>休</span>
                           ) : (
                             <>
@@ -954,7 +956,9 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
                       return (
                         <div key={dateStr}
                           style={{ width: 62, flexShrink: 0, padding: "4px 2px", textAlign: "center", borderLeft: `1px solid ${LINE}`, fontWeight: 700, color: isOff ? SUB : theme.accentDark, position: "relative", boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.3 }}>
-                          {isOff ? (
+                          {cell.text ? (
+                            <span style={{ fontSize: 9.5, wordBreak: "break-all", lineHeight: 1.2 }}>{cell.text}</span>
+                          ) : isOff ? (
                             <span style={{ fontSize: 9.5 }}>休</span>
                           ) : (
                             <>

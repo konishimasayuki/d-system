@@ -117,7 +117,7 @@ function KanriLoginScreen({ staff, onLogin }) {
     const match = staff.find((s) => s.loginId === id.trim() && s.password === pw.trim());
     if (!match) { setErr("IDまたはパスワードが違います。"); return; }
     setErr("");
-    await officeSignIn(id.trim(), pw.trim()); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
+    await officeSignIn(id.trim(), pw.trim()).catch(() => null); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
     onLogin(match.id);
   };
   return (

@@ -13,7 +13,8 @@ const REST_URL = process.env.UPSTASH_REDIS_REST_URL;
 const REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
 const THREAD_RE = /^(staff|cast)_[A-Za-z0-9_]+$/;
 
-const sbHeaders = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
+// 旧形式(JWT)のキーは Authorization にも付ける。新形式(sb_secret_...)は apikey のみ。
+const sbHeaders = { apikey: SB_KEY, ...(String(SB_KEY).startsWith("eyJ") ? { Authorization: `Bearer ${SB_KEY}` } : {}), "Content-Type": "application/json" };
 async function sb(path, opts = {}) {
   const r = await fetch(`${SB_URL}/rest/v1/${path}`, { ...opts, headers: { ...sbHeaders, ...(opts.headers || {}) } });
   if (!r.ok) throw new Error(`supabase-${r.status}`);

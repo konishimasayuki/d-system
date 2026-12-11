@@ -11,7 +11,8 @@ const ANON_KEY = process.env.SUPABASE_ANON_KEY || "sb_publishable_W8s_dzlopKS51e
 const REST_URL = process.env.UPSTASH_REDIS_REST_URL;
 const REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
 
-const svc = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
+// 旧形式(JWT)のキーは Authorization にも付ける。新形式(sb_secret_...)は apikey のみ。
+const svc = { apikey: SB_KEY, ...(String(SB_KEY).startsWith("eyJ") ? { Authorization: `Bearer ${SB_KEY}` } : {}), "Content-Type": "application/json" };
 
 async function loadStaff() {
   const r = await fetch(`${REST_URL}/get/${encodeURIComponent("kanri:staff")}`, { headers: { Authorization: `Bearer ${REST_TOKEN}` } });
@@ -62,7 +63,7 @@ export default async function handler(req, res) {
       const c = await fetch(`${SB_URL}/auth/v1/admin/users`, { method: "POST", headers: svc, body: JSON.stringify({ email, password: pw, email_confirm: true }) });
       if (!c.ok) { // すでにあるが内部パスワードが違う場合は合わせ直す
         const id = await findUserId(email);
-        if (!id) return res.status(500).json({ error: "create-failed" });
+        if (!id) return res.status(500).json({ error: "create-failed", detail: `${c.status} ${(await c.text()).slice(0, 160)}` });
         await fetch(`${SB_URL}/auth/v1/admin/users/${id}`, { method: "PUT", headers: svc, body: JSON.stringify({ password: pw }) });
       }
       session = await signIn(email, pw);
@@ -74,9 +75,9 @@ export default async function handler(req, res) {
       method: "POST", headers: { ...svc, Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({ user_id: session.user.id, staff_id: String(staff.id), name: staff.name || loginId, role }),
     });
-    if (!u.ok) return res.status(500).json({ error: "register-failed" });
+    if (!u.ok) return res.status(500).json({ error: "register-failed", detail: `${u.status} ${(await u.text()).slice(0, 160)}` });
     return res.status(200).json({ access_token: session.access_token, refresh_token: session.refresh_token });
   } catch (e) {
-    return res.status(500).json({ error: "failed" });
+    return res.status(500).json({ error: "failed", detail: String(e && e.message || e).slice(0, 160) });
   }
 }

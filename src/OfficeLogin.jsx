@@ -11,8 +11,8 @@ export default function OfficeLogin({ title = "受付表" }) {
   const submit = async (e) => {
     e?.preventDefault();
     setBusy(true); setErr("");
-    const ok = await officeSignIn(loginId.trim(), password.trim());
-    if (!ok) setErr("ログインできませんでした。ログインIDとパスワードを確認してください。");
+    const r = await officeSignIn(loginId.trim(), password.trim());
+    if (!r.ok) setErr(r.code === "invalid" ? "ログインIDまたはパスワードが違います。" : `接続の設定でエラーが出ています(${r.code}${r.detail ? ": " + r.detail : ""})。この表示を管理者に伝えてください。`);
     setBusy(false);
   };
   const inp = { width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 8, border: `1px solid ${COLORS.border}`, fontSize: 14, marginBottom: 10 };

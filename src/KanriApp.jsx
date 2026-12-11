@@ -23,6 +23,7 @@ import { SettingsTab, HotelForm } from "./tabs/SettingsTab.jsx";
 import { DriverScheduleTab } from "./tabs/StaffScheduleTab.jsx";
 import { UketsukeTab } from "./tabs/UketsukeTab.jsx";
 import { officeSignIn, officeSignOut } from "./officeAuth.js";
+import { CarListTab, INITIAL_CARS } from "./tabs/CarListTab.jsx";
 import { MessageTab, fetchOfficeTotalUnread } from "./tabs/MessageTab.jsx";
 
 // ============================================================
@@ -60,7 +61,7 @@ function CtiPopup({ customer, onClose, onReserve }) {
 const TAB_GROUPS = [
   { group: "業務", tabs: [
     { key: "uketsuke", label: "受付表" }, { key: "castlist", label: "キャスト一覧" }, { key: "hotels", label: "ホテル一覧" },
-    { key: "driverschedule", label: "スタッフスケジュール" }, { key: "messages", label: "メッセージ" },
+    { key: "driverschedule", label: "スタッフスケジュール" }, { key: "messages", label: "メッセージ" }, { key: "carlist", label: "社用車早見表" },
     { key: "dashboard", label: "ダッシュボード" }, { key: "timetable", label: "タイムテーブル" },
     { key: "shift", label: "出勤管理" },
     { key: "reservation", label: "予約管理" }, { key: "dispatch", label: "配車管理" },
@@ -171,6 +172,7 @@ export default function KanriApp() {
   const [drivers, setDrivers, driversSync] = usePersistedState("drivers", INITIAL_DRIVERS);
   const [reservations, setReservations, reservationsSync] = usePersistedReservations(DAY_DATES, INITIAL_RESERVATIONS);
   const [hotels, setHotels, hotelsSync] = usePersistedState("hotels", INITIAL_HOTELS);
+  const [cars, setCars, carsSync] = usePersistedState("companycars", INITIAL_CARS);
   const [office, setOffice, officeSync] = usePersistedState("office", DEFAULT_OFFICE);
   const [staff, setStaff, staffSync] = usePersistedState("staff", INITIAL_STAFF);
   const [viewRoles, setViewRoles, viewRolesSync] = usePersistedState("viewroles", INITIAL_VIEW_ROLES);
@@ -185,7 +187,7 @@ export default function KanriApp() {
   }, [optionsSync.loaded, options]);
   const [transportFees, setTransportFees, transportFeesSync] = usePersistedState("transportfees", INITIAL_TRANSPORT_FEES);
   const [expenses, setExpenses, expensesSync] = usePersistedState("expenses", INITIAL_EXPENSES);
-  const syncErrors = [castsSync, customersSync, driversSync, reservationsSync, hotelsSync, officeSync, staffSync, viewRolesSync, coursesSync, optionsSync, transportFeesSync, expensesSync].map((s) => s.err).filter(Boolean);
+  const syncErrors = [castsSync, carsSync, customersSync, driversSync, reservationsSync, hotelsSync, officeSync, staffSync, viewRolesSync, coursesSync, optionsSync, transportFeesSync, expensesSync].map((s) => s.err).filter(Boolean);
   const syncMsg = syncErrors[0] || "";
   const [menuOpen, setMenuOpen] = useState(false);
   const [ctiCustomer, setCtiCustomer] = useState(null);
@@ -286,6 +288,7 @@ export default function KanriApp() {
           {tab === "reservation" && <ReservationManagement reservations={reservations} setReservations={setReservations} casts={casts} drivers={drivers} courses={courses} options={options} hotels={hotels} />}
           {tab === "dispatch" && <DispatchMap drivers={drivers} reservations={reservations} setReservations={setReservations} casts={casts} hotels={hotels} office={office} />}
           {tab === "messages" && <MessageTab drivers={drivers} casts={casts} />}
+          {tab === "carlist" && <CarListTab cars={cars} setCars={setCars} />}
           {tab === "customer" && <CustomerManagement customers={customers} setCustomers={setCustomers} onQuote={startQuote} />}
           {tab === "media" && <MediaTab casts={casts} setCasts={setCasts} />}
           {tab === "report" && <Report />}

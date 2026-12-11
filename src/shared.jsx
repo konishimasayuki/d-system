@@ -79,6 +79,7 @@ export const TAB_DEFS = [
   { key: "uketsuke", label: "受付表", restricted: false },
   { key: "dispatch", label: "配車管理", restricted: true },
   { key: "messages", label: "メッセージ", restricted: false },
+  { key: "carlist", label: "社用車早見表", restricted: false },
   { key: "customer", label: "顧客名簿", restricted: true },
   { key: "media", label: "媒体・HP更新", restricted: true },
   { key: "report", label: "集計", restricted: true },
@@ -92,8 +93,8 @@ export const RESTRICTED_TAB_PASSWORD = "2911"; // 閲覧制限タブの解除パ
 
 // 役割別ビュー(初期値。経営者が設定画面から変更できる／実データはUpstashのviewrolesキーに保存)
 export const INITIAL_VIEW_ROLES = {
-  owner: { label: "経営者", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "customer", "media", "report", "accounting", "payout", "std", "driverschedule", "settings"] },
-  operator: { label: "オペレーター", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "customer", "media", "driverschedule"] },
+  owner: { label: "経営者", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "report", "accounting", "payout", "std", "driverschedule", "settings"] },
+  operator: { label: "オペレーター", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "driverschedule"] },
   cast: { label: "キャスト", tabs: ["mypage"] },
   driver: { label: "ドライバー", tabs: ["driverpage"] },
 };

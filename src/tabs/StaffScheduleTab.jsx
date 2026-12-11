@@ -99,6 +99,7 @@ export function DriverScheduleTab({ drivers }) {
   const { schedule, setSchedule, loaded } = useDriverSchedule();
   const [weekOffset, setWeekOffset] = useState(0);
   const [status, setStatus] = useState("");
+  const [sel, setSel] = useState(null); // 選択中のセル { staffId, ds, name }
   const pendingRef = useRef({}); // "スタッフID|キー" -> { staffId, key, value } 未保存の変更
   const timerRef = useRef(null);
   const days = mondayWeek(weekOffset);
@@ -162,6 +163,44 @@ export function DriverScheduleTab({ drivers }) {
     setEntry(staffId, dateStr, { ...cur, text, type: classify(text) });
   };
 
+  // 選択中のセルの背景色・文字色を変える(空欄でも色だけ付けられる)
+  const setColor = (field, val) => {
+    if (!sel) return;
+    const cur = schedule?.[sel.staffId]?.[sel.ds] || { type: "off", start: "10:00", end: "", note: "" };
+    const next = { ...cur, text: cellText(schedule, sel.staffId, sel.ds), type: cur.type || "off" };
+    if (val) next[field] = val; else delete next[field];
+    setEntry(sel.staffId, sel.ds, next);
+  };
+  const clearColors = () => {
+    if (!sel) return;
+    const cur = schedule?.[sel.staffId]?.[sel.ds];
+    if (!cur) return;
+    const next = { ...cur, text: cellText(schedule, sel.staffId, sel.ds) };
+    delete next.bg; delete next.fg;
+    setEntry(sel.staffId, sel.ds, next);
+  };
+  // デモ入力: 表示中の週の空欄だけに、出勤時間の例を入れる
+  const fillDemo = () => {
+    if (!window.confirm("表示中の週の空欄に、デモの出勤時間を入れます。入力済みのセルは変えません。よろしいですか？")) return;
+    const DAYP = ["8-18", "8-17✕", "9-18", "8-16", "10-19", "8-18", "休"];
+    const NIGHTP = ["17-3", "18-4", "19-5", "17-2✕", "18-3", "20-6", "休"];
+    const memos = ["", "", "↑余裕のある日にお休みにして下さい", "", "新人 研修中", "", ""];
+    ordered.forEach((d, i) => {
+      const night = (d.shift || "day") === "night";
+      const pat = night ? NIGHTP : DAYP;
+      const off1 = (i + 2) % 7, off2 = (i * 3 + 5) % 7; // 週に1〜2日お休み
+      days.forEach((day, c) => {
+        const ds = isoDate(day);
+        if (cellText(schedule, d.id, ds)) return;
+        const t = c === off1 || (i % 3 === 0 && c === off2) ? "休" : pat[(i + c * 2) % (pat.length - 1)];
+        const cur = schedule?.[d.id]?.[ds] || { type: "off", start: "10:00", end: "", note: "" };
+        setEntry(d.id, ds, { ...cur, text: t, type: classify(t) });
+      });
+      const mk = `memo:${mondayStr}`;
+      if (memos[i % memos.length] && !schedule?.[d.id]?.[mk]?.note) setEntry(d.id, mk, { note: memos[i % memos.length] });
+    });
+  };
+
   const dayDrivers = drivers.filter((d) => (d.shift || "day") === "day");
   const nightDrivers = drivers.filter((d) => (d.shift || "day") === "night");
   const ordered = [...dayDrivers, ...nightDrivers];
@@ -176,7 +215,12 @@ export function DriverScheduleTab({ drivers }) {
     if (el) { el.focus(); el.select?.(); }
   };
 
-  const cellBg = (t) => (/^休/.test(t.trim()) ? "#E9ECF0" : /[✕✖×]/.test(t) ? "#FDE8E8" : "#FFFFFF");
+  const OFF_RED = "#D92D20";
+  const cellBg = (t, cell) => cell?.bg || (/^休/.test(t.trim()) ? "#F1F3F6" : /[✕✖×]/.test(t) ? "#FFF3E0" : "#FFFFFF");
+  const cellFg = (t, cell) => cell?.fg || (/^休/.test(t.trim()) ? OFF_RED : COLORS.textMain);
+  const rowLine = "1px solid #C9D1DC"; // スタッフ同士の区切り線
+  const BG_COLORS = ["#FFF59D", "#FFD8A8", "#FFC9C9", "#D3F9D8", "#C5E4FF", "#E5DBFF", "#E9ECF0"];
+  const FG_COLORS = ["#1F2933", "#D92D20", "#1D4ED8", "#15803D", "#B45309", "#7E22CE"];
   const NAME_W = 118, DAY_W = 106, MEMO_W = 240;
   const inp = { width: "100%", boxSizing: "border-box", padding: "7px 6px", border: "none", outline: "none", background: "transparent", fontSize: 13, fontFamily: "inherit", textAlign: "center", color: COLORS.textMain };
   const bd = `1px solid ${COLORS.border}`;
@@ -187,21 +231,22 @@ export function DriverScheduleTab({ drivers }) {
   const renderRow = (s) => {
     const r = rowIndex.get(s.id);
     return (
-      <tr key={s.id} style={{ borderBottom: bd }}>
-        <td style={{ position: "sticky", left: 0, zIndex: 2, background: "#FAFBFD", borderRight: bd, padding: "6px 10px", whiteSpace: "nowrap" }}>
+      <tr key={s.id}>
+        <td style={{ position: "sticky", left: 0, zIndex: 2, background: "#FAFBFD", borderRight: bd, borderBottom: rowLine, padding: "9px 10px", whiteSpace: "nowrap" }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.textMain }}>{s.name}</div>
-          {s.car && <div style={{ fontSize: 10, color: COLORS.textSub }}>{s.car}</div>}
         </td>
         {days.map((d, c) => {
           const ds = isoDate(d);
           const t = cellText(schedule, s.id, ds);
+          const cell = schedule?.[s.id]?.[ds];
+          const isSel = sel && sel.staffId === s.id && sel.ds === ds;
           return (
-            <td key={ds} style={{ borderLeft: bd, padding: 0, background: cellBg(t) }}>
-              <input data-sc={`${r}:${c}`} value={t} onChange={(e) => setText(s.id, ds, e.target.value)} onKeyDown={(e) => onKey(e, r, c)} style={{ ...inp, fontWeight: isWorkText(t) ? 700 : 400, color: /^休/.test(t.trim()) ? COLORS.textSub : COLORS.textMain }} />
+            <td key={ds} style={{ borderLeft: bd, borderBottom: rowLine, padding: 0, background: cellBg(t, cell), outline: isSel ? `2px solid ${COLORS.accent}` : "none", outlineOffset: -2 }}>
+              <input data-sc={`${r}:${c}`} value={t} onFocus={() => setSel({ staffId: s.id, ds, name: s.name })} onChange={(e) => setText(s.id, ds, e.target.value)} onKeyDown={(e) => onKey(e, r, c)} style={{ ...inp, fontWeight: isWorkText(t) || /^休/.test(t.trim()) ? 700 : 400, color: cellFg(t, cell) }} />
             </td>
           );
         })}
-        <td style={{ borderLeft: `2px solid ${COLORS.border}`, padding: 0 }}>
+        <td style={{ borderLeft: `2px solid ${COLORS.border}`, borderBottom: rowLine, padding: 0 }}>
           <input data-sc={`${r}:7`} value={schedule?.[s.id]?.[`memo:${mondayStr}`]?.note || ""} onChange={(e) => setEntry(s.id, `memo:${mondayStr}`, { note: e.target.value })} onKeyDown={(e) => onKey(e, r, 7)} style={{ ...inp, textAlign: "left", padding: "7px 10px", fontSize: 12.5 }} />
         </td>
       </tr>
@@ -235,7 +280,18 @@ export function DriverScheduleTab({ drivers }) {
         </div>
         <button onClick={() => setWeekOffset((w) => w + 1)} style={btn}>翌週 →</button>
         {weekOffset !== 0 && <button onClick={() => setWeekOffset(0)} style={{ ...btn, border: "none", background: "transparent", color: COLORS.accent }}>今週に戻る</button>}
-        <button onClick={refresh} style={{ ...btn, marginLeft: "auto" }}>更新</button>
+        <button onClick={fillDemo} style={{ ...btn, marginLeft: "auto" }}>デモ入力(空欄のみ)</button>
+        <button onClick={refresh} style={btn}>更新</button>
+      </div>
+
+      {/* 色の変更(セルを選んでから色を押す) */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12, flexWrap: "wrap", fontSize: 12, color: COLORS.textSub }}>
+        <span style={{ fontWeight: 700 }}>{sel ? `選択中: ${sel.name} ${sel.ds.slice(5).replace("-", "/")}` : "セルを選ぶと色を変えられます"}</span>
+        <span style={{ marginLeft: 8 }}>背景</span>
+        {BG_COLORS.map((c) => <button key={c} onMouseDown={(e) => e.preventDefault()} onClick={() => setColor("bg", c)} disabled={!sel} title="背景色" style={{ width: 22, height: 22, borderRadius: 6, border: `1px solid ${COLORS.border}`, background: c, cursor: sel ? "pointer" : "default", opacity: sel ? 1 : 0.4 }} />)}
+        <span style={{ marginLeft: 8 }}>文字</span>
+        {FG_COLORS.map((c) => <button key={c} onMouseDown={(e) => e.preventDefault()} onClick={() => setColor("fg", c)} disabled={!sel} title="文字色" style={{ width: 22, height: 22, borderRadius: 6, border: `1px solid ${COLORS.border}`, background: "#FFF", color: c, fontWeight: 800, fontSize: 13, cursor: sel ? "pointer" : "default", opacity: sel ? 1 : 0.4, lineHeight: 1 }}>A</button>)}
+        <button onMouseDown={(e) => e.preventDefault()} onClick={clearColors} disabled={!sel} style={{ ...btn, padding: "3px 10px", fontSize: 12, marginLeft: 6, opacity: sel ? 1 : 0.4 }}>色をもどす</button>
       </div>
 
       {!loaded ? (
@@ -285,8 +341,8 @@ export function DriverScheduleTab({ drivers }) {
         </Card>
       )}
       <div style={{ display: "flex", gap: 18, marginTop: 10, flexWrap: "wrap", fontSize: 12, color: COLORS.textSub }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 14, height: 14, borderRadius: 3, background: "#E9ECF0", border: bd }} />休(「休」で始まる入力)</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 14, height: 14, borderRadius: 3, background: "#FDE8E8", border: bd }} />✕を含む入力</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 14, height: 14, borderRadius: 3, background: "#F1F3F6", border: bd }} /><span style={{ color: OFF_RED, fontWeight: 700 }}>休</span>(「休」で始まる入力は赤字)</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 14, height: 14, borderRadius: 3, background: "#FFF3E0", border: bd }} />✕ = 残業不可(例: 8-17✕ は8時〜17時、残業なし)</div>
         <div>※ 出勤数は「休」以外で入力のあるセルを数えます。ドライバーのポータルには自分の分が表示されます</div>
       </div>
     </div>

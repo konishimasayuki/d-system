@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import OfficeLogin from "../OfficeLogin.jsx";
+import { sendPing } from "../realtimePing.js";
 import { rowFromDb, ensureIds, diffSheet, isEmptyDiff, applyDiff, invertDiff, toRpcArgs, mergeRow, mergeSnapshot, sortByPos, stripMeta, uuid } from "../ukSync.js";
 import { COLORS, Card, Modal, SectionTitle, castFullName, kanaNormalize, castShops, castClass, castClassForShop, castRewardRank, castSalaryCondition, isoDate } from "../shared.jsx";
 
@@ -471,6 +472,7 @@ export function UketsukeTab({ casts, courses, options, drivers, transportFees, m
     const fixPos = (sh) => (posOf.size ? { ...sh, rows: sh.rows.map((r) => (posOf.has(r._id) ? { ...r, _pos: posOf.get(r._id) } : r)) } : sh);
     baseRef.current = fixPos(applyDiff(baseRef.current, diff));
     if (posOf.size) setSheet(fixPos(sheetRef.current));
+    sendPing(`uk:${sid}`); // ドライバー・キャストのポータルに変更を知らせる
     flash("保存しました");
   };
   const scheduleFlushNow = () => { flushChain.current = flushChain.current.then(flushNow).catch(() => {}); };

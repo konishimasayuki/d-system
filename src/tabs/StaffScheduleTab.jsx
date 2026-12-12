@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { COLORS, Card, SectionTitle, isoDate } from "../shared.jsx";
+import { usePing, sendPing } from "../realtimePing.js";
 
 // ============================================================
 // スタッフスケジュールタブ(旧ドライバースケジュール)
@@ -44,15 +45,23 @@ export function setCell(schedule, staffId, dateStr, cell) {
 }
 
 // スケジュールをUpstashから読み込む共通フック(管理画面・ドライバーポータル両方で使用)
-export function useDriverSchedule() {
+//  live=true(ポータル用): 本部が変更した合図を受けて自動で最新に更新する(+ 画面に戻った時・1分おきの保険更新)
+export function useDriverSchedule(opts = {}) {
   const [schedule, setSchedule] = useState(emptySchedule());
   const [loaded, setLoaded] = useState(false);
+  const reload = () => fetch("/api/state?key=driverschedule").then((r) => r.json()).then((d) => {
+    if (d && d.value && typeof d.value === "object") setSchedule(d.value);
+  }).catch(() => {});
+  useEffect(() => { reload().finally(() => setLoaded(true)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  usePing("schedule", reload, !!opts.live);
   useEffect(() => {
-    fetch("/api/state?key=driverschedule").then((r) => r.json()).then((d) => {
-      if (d && d.value && typeof d.value === "object") setSchedule(d.value);
-      setLoaded(true);
-    }).catch(() => setLoaded(true));
-  }, []);
+    if (!opts.live) return undefined;
+    const onVisible = () => { if (document.visibilityState === "visible") reload(); };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(onVisible, 60000);
+    return () => { document.removeEventListener("visibilitychange", onVisible); clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts.live]);
   return { schedule, setSchedule, loaded };
 }
 
@@ -79,7 +88,7 @@ const WD = ["日", "月", "火", "水", "木", "金", "土"];
 const dateHead = (d) => `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}(${WD[d.getDay()]})`;
 
 // セルに表示する文字。自由入力(text)があればそれ、無ければ従来の形式(出勤/休み)から作る
-function cellText(schedule, staffId, dateStr) {
+export function cellText(schedule, staffId, dateStr) {
   const raw = schedule?.[staffId]?.[dateStr];
   if (!raw) return "";
   if (typeof raw.text === "string") return raw.text;
@@ -134,6 +143,7 @@ export function DriverScheduleTab({ drivers }) {
       const w = await fetch("/api/state?key=driverschedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: merged }) });
       if (!w.ok) throw new Error("save");
       setSchedule(applyItems(merged, Object.values(pendingRef.current)));
+      sendPing("schedule"); // ポータル・他の本部画面に変更を知らせる
       setStatus("保存しました");
       setTimeout(() => setStatus((s) => (s === "保存しました" ? "" : s)), 1500);
     } catch (e) {
@@ -151,6 +161,7 @@ export function DriverScheduleTab({ drivers }) {
       if (d && d.value && typeof d.value === "object") setSchedule(applyItems(d.value, Object.values(pendingRef.current)));
     } catch (e) { /* そのまま */ }
   };
+  usePing("schedule", () => refresh()); // 他の本部スタッフが変更したら反映
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);

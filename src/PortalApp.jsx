@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
 import { loadGoogleMaps, HOTEL_COORDS, OFFICE_LATLNG } from "./mapsLoader.js";
 import { isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
-import { useDriverSchedule, getCell, weekDays } from "./tabs/StaffScheduleTab.jsx";
+import { useDriverSchedule, getCell, mondayWeek, cellText } from "./tabs/StaffScheduleTab.jsx";
+import { usePing } from "./realtimePing.js";
 import { SHEETS, W, Th, computeShimeiCounts, METHOD_BG, NET_BG } from "./tabs/UketsukeTab.jsx";
 
 // ============================================================
@@ -315,21 +316,24 @@ function ChatPanel({ theme, threadId, onUnreadChange }) {
   const [input, setInput] = useState("");
   const bottomRef = useRef(null);
 
+  const alive = useRef(true);
+  const loadThread = async () => {
+    const msgs = await fetchThread(threadId);
+    if (!alive.current) return;
+    setMessages(msgs);
+    setLoaded(true);
+    if (unreadCount(msgs, "user") > 0 && document.visibilityState === "visible") {
+      const next = await markThreadRead(threadId, msgs, "user");
+      if (alive.current) { setMessages(next); onUnreadChange && onUnreadChange(0); }
+    }
+  };
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const msgs = await fetchThread(threadId);
-      if (cancelled) return;
-      setMessages(msgs);
-      setLoaded(true);
-      if (unreadCount(msgs, "user") > 0) {
-        const next = await markThreadRead(threadId, msgs, "user");
-        if (!cancelled) { setMessages(next); onUnreadChange && onUnreadChange(0); }
-      }
-    })();
-    return () => { cancelled = true; };
+    alive.current = true;
+    loadThread();
+    return () => { alive.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId]);
+  usePing(`msg:${threadId}`, loadThread); // 本部からの新着をリアルタイムで反映
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end" }); }, [messages]);
 
@@ -417,10 +421,12 @@ function UketsukeViewer({ theme, myName, casts, active }) {
   // 他のタブに切り替えている間、および画面がバックグラウンドの間はポーリングを止めて通信量を抑える。
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => { if (document.visibilityState === "visible") reload(); }, 20000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") reload(); }, 60000); // 保険の定期更新(普段は合図で即時反映)
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, sheetKey, viewDate]);
+  // 本部が受付表を変更した合図を受けたら、すぐ最新を取り直す(リアルタイム)
+  usePing(`uk:${sheetKey}:${viewDate}`, reload, !!active);
 
   // アプリがバックグラウンドから復帰した瞬間にも更新する(スマホでアプリ切替→戻ってきた場合など)
   useEffect(() => {
@@ -642,6 +648,8 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
   const [msgUnread, setMsgUnread] = useState(0);
   const myThreadId = castThreadId(castId);
   const prevUnreadRef = useRef(0);
+  const refreshRef = useRef(null);
+  usePing(`msg:${myThreadId}`, () => refreshRef.current && refreshRef.current()); // 本部からの新着をすぐ反映
   useEffect(() => {
     let cancelled = false;
     const refresh = () => fetchThread(myThreadId).then((msgs) => {
@@ -654,6 +662,7 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
       prevUnreadRef.current = n;
       setMsgUnread(n);
     });
+    refreshRef.current = refresh;
     refresh();
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -770,32 +779,13 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
 // ドライバーポータル
 // ============================================================
 
-// 全員のスケジュール表の日付ヘッダー行(昼セクションの上=固定表示、夜セクションの上=見出しとして再掲)
-function ScheduleDateHeader({ theme, weekOffset, label, sticky }) {
-  return (
-    <div style={{ display: "flex", borderBottom: `1px solid ${LINE}`, ...(sticky ? { position: "sticky", top: 0, zIndex: 3 } : {}) }}>
-      <div style={{ width: 96, flexShrink: 0, padding: "8px 10px", fontSize: 10.5, fontWeight: 700, color: SUB, background: "#F4F6F9", position: "sticky", left: 0, zIndex: 4, boxSizing: "border-box" }}>{label}</div>
-      {weekDays(weekOffset).map((d) => {
-        const isToday = isoDate(d) === isoDate(new Date());
-        const w = ["日", "月", "火", "水", "木", "金", "土"][d.getDay()];
-        return (
-          <div key={isoDate(d)} style={{ width: 62, flexShrink: 0, padding: "6px 2px", textAlign: "center", background: isToday ? theme.accent : "#F4F6F9", color: isToday ? "#FFF" : SUB, fontWeight: 700, borderLeft: `1px solid ${LINE}`, boxSizing: "border-box", lineHeight: 1.3 }}>
-            <div style={{ fontSize: 10.5 }}>{d.getMonth() + 1}/{d.getDate()}</div>
-            <div style={{ fontSize: 9, opacity: 0.85 }}>({w})</div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservations, driverId, updateReservations }) {
   const [tab, setTab] = useState("jobs");
   const [filter, setFilter] = useState("すべて");
   const [toast, setToast] = useState("");
   const [routeJob, setRouteJob] = useState(null);
   const [weekOffset, setWeekOffset] = useState(0);
-  const { schedule, loaded: scheduleLoaded } = useDriverSchedule();
+  const { schedule, loaded: scheduleLoaded } = useDriverSchedule({ live: true });
   const showToast = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
 
   const me = drivers.find((d) => d.id === driverId);
@@ -823,6 +813,8 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
   const [msgUnread, setMsgUnread] = useState(0);
   const myThreadId = staffThreadId(driverId);
   const prevUnreadRef = useRef(0);
+  const refreshRef = useRef(null);
+  usePing(`msg:${myThreadId}`, () => refreshRef.current && refreshRef.current()); // 本部からの新着をすぐ反映
   useEffect(() => {
     let cancelled = false;
     const refresh = () => fetchThread(myThreadId).then((msgs) => {
@@ -836,6 +828,7 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
       prevUnreadRef.current = n;
       setMsgUnread(n);
     });
+    refreshRef.current = refresh;
     refresh();
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -896,88 +889,80 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
         </div>
       )}
 
-      {tab === "shift" && (
-        <div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, marginBottom: 4 }}>
-            <button onClick={() => setWeekOffset((w) => w - 1)} style={{ padding: "6px 12px", borderRadius: 8, border: `1px solid ${LINE}`, background: "#FFF", color: INK, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>‹</button>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: INK }}>{weekOffset === 0 ? "今週" : weekOffset > 0 ? `${weekOffset}週間後` : `${-weekOffset}週間前`}</div>
-            <button onClick={() => setWeekOffset((w) => w + 1)} style={{ padding: "6px 12px", borderRadius: 8, border: `1px solid ${LINE}`, background: "#FFF", color: INK, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>›</button>
-          </div>
-
-          {/* 自分のスケジュール */}
-          <Eyebrow>自分のスケジュール</Eyebrow>
-          {!scheduleLoaded ? (
-            <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>読み込み中…</div>
-          ) : (
-            <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", borderRadius: 12, border: `1px solid ${LINE}` }}>
-              <div style={{ minWidth: 96 + 62 * 7 }}>
-                {/* 日付ヘッダ(縦スクロールしても上部に固定・「ドライバー」列見出し付き) */}
-                <ScheduleDateHeader theme={theme} weekOffset={weekOffset} label="ドライバー" sticky />
-                {/* 昼スタッフ */}
-                <div style={{ padding: "5px 10px", fontSize: 10.5, fontWeight: 700, color: "#B5720A", background: "#FFF6E9" }}>☀ 昼</div>
-                {drivers.filter((d) => d.id === driverId && (d.shift || "day") === "day").map((d) => (
-                  <div key={d.id} style={{ display: "flex", borderTop: `1px solid ${LINE}`, background: d.id === driverId ? theme.accentSoft : "#FFF" }}>
-                    <div style={{ width: 96, flexShrink: 0, padding: "7px 10px", fontSize: 11.5, fontWeight: d.id === driverId ? 800 : 600, color: INK, position: "sticky", left: 0, background: d.id === driverId ? theme.accentSoft : "#FFF", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" , boxSizing: "border-box" }}>{d.name}</div>
-                    {weekDays(weekOffset).map((day) => {
-                      const dateStr = isoDate(day);
-                      const cell = getCell(schedule, d.id, dateStr);
-                      const isOff = cell.type === "off";
-                      const hasNote = !!(cell.note && cell.note.trim());
-                      return (
-                        <div key={dateStr}
-                          style={{ width: 62, flexShrink: 0, padding: "4px 2px", textAlign: "center", borderLeft: `1px solid ${LINE}`, fontWeight: 700, color: isOff ? SUB : theme.accentDark, position: "relative", boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.3 }}>
-                          {cell.text ? (
-                            <span style={{ fontSize: 9.5, wordBreak: "break-all", lineHeight: 1.2 }}>{cell.text}</span>
-                          ) : isOff ? (
-                            <span style={{ fontSize: 9.5 }}>休</span>
-                          ) : (
-                            <>
-                              <span style={{ fontSize: 9.5 }}>{cell.start}</span>
-                              <span style={{ fontSize: 8.5, opacity: 0.75 }}>〜{cell.end || "未定"}</span>
-                            </>
-                          )}
-                          {hasNote && <span style={{ position: "absolute", top: 1, right: 3, fontSize: 7 }}>📝</span>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-                {/* 夜スタッフ(見出しの直前に日付を再掲) */}
-                <ScheduleDateHeader theme={theme} weekOffset={weekOffset} label="ドライバー" />
-                <div style={{ padding: "5px 10px", fontSize: 10.5, fontWeight: 700, color: "#3B54A8", background: "#EAF0FC", borderTop: `2px solid ${INK}` }}>🌙 夜</div>
-                {drivers.filter((d) => d.id === driverId && (d.shift || "day") === "night").map((d) => (
-                  <div key={d.id} style={{ display: "flex", borderTop: `1px solid ${LINE}`, background: d.id === driverId ? theme.accentSoft : "#FFF" }}>
-                    <div style={{ width: 96, flexShrink: 0, padding: "7px 10px", fontSize: 11.5, fontWeight: d.id === driverId ? 800 : 600, color: INK, position: "sticky", left: 0, background: d.id === driverId ? theme.accentSoft : "#FFF", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" , boxSizing: "border-box" }}>{d.name}</div>
-                    {weekDays(weekOffset).map((day) => {
-                      const dateStr = isoDate(day);
-                      const cell = getCell(schedule, d.id, dateStr);
-                      const isOff = cell.type === "off";
-                      const hasNote = !!(cell.note && cell.note.trim());
-                      return (
-                        <div key={dateStr}
-                          style={{ width: 62, flexShrink: 0, padding: "4px 2px", textAlign: "center", borderLeft: `1px solid ${LINE}`, fontWeight: 700, color: isOff ? SUB : theme.accentDark, position: "relative", boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.3 }}>
-                          {cell.text ? (
-                            <span style={{ fontSize: 9.5, wordBreak: "break-all", lineHeight: 1.2 }}>{cell.text}</span>
-                          ) : isOff ? (
-                            <span style={{ fontSize: 9.5 }}>休</span>
-                          ) : (
-                            <>
-                              <span style={{ fontSize: 9.5 }}>{cell.start}</span>
-                              <span style={{ fontSize: 8.5, opacity: 0.75 }}>〜{cell.end || "未定"}</span>
-                            </>
-                          )}
-                          {hasNote && <span style={{ position: "absolute", top: 1, right: 3, fontSize: 7 }}>📝</span>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
+      {tab === "shift" && (() => {
+        // 本部の「スタッフスケジュール」と同じ形式(月〜日・日メモ・メモ・色)で、自分の分を表示する
+        const days = mondayWeek(weekOffset);
+        const mondayStr = isoDate(days[0]);
+        const WD = ["日", "月", "火", "水", "木", "金", "土"];
+        const heads = schedule?._head || {};
+        const memo = schedule?.[driverId]?.[`memo:${mondayStr}`]?.note || "";
+        const COL = 78;
+        const nav = { padding: "6px 12px", borderRadius: 8, border: `1px solid ${LINE}`, background: "#FFF", color: INK, fontWeight: 700, fontSize: 13, cursor: "pointer" };
+        return (
+          <div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, marginBottom: 8 }}>
+              <button onClick={() => setWeekOffset((w) => w - 1)} style={nav}>← 前週</button>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: INK, textAlign: "center" }}>
+                {weekOffset === 0 ? "今週" : weekOffset > 0 ? `${weekOffset}週間後` : `${-weekOffset}週間前`}
+                <div style={{ fontSize: 11, color: SUB, fontWeight: 600 }}>{days[0].getMonth() + 1}/{days[0].getDate()}(月)〜{days[6].getMonth() + 1}/{days[6].getDate()}(日)</div>
               </div>
+              <button onClick={() => setWeekOffset((w) => w + 1)} style={nav}>翌週 →</button>
             </div>
-          )}
-          <div style={{ fontSize: 10.5, color: SUB, textAlign: "center", marginTop: 8 }}>※シフトの閲覧のみできます(横にスクロールできます)。変更が必要な場合は事務所にご連絡ください。</div>
-        </div>
-      )}
+            <Eyebrow>自分のスケジュール</Eyebrow>
+            {!scheduleLoaded ? (
+              <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>読み込み中…</div>
+            ) : (
+              <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", borderRadius: 12, border: `1px solid ${LINE}`, background: "#FFF" }}>
+                <table style={{ borderCollapse: "collapse", minWidth: COL * 7, width: "100%", tableLayout: "fixed" }}>
+                  <thead>
+                    <tr>
+                      {days.map((d) => {
+                        const today = isoDate(d) === isoDate(new Date());
+                        const wd = d.getDay();
+                        return (
+                          <th key={isoDate(d)} style={{ width: COL, padding: "7px 2px", textAlign: "center", fontSize: 11.5, fontWeight: 800, background: today ? theme.accent : "#F4F6F9", color: today ? "#FFF" : wd === 0 ? "#D92D20" : wd === 6 ? "#2563EB" : INK, borderLeft: `1px solid ${LINE}` }}>
+                            {String(d.getMonth() + 1).padStart(2, "0")}/{String(d.getDate()).padStart(2, "0")}({WD[wd]})
+                          </th>
+                        );
+                      })}
+                    </tr>
+                    <tr>
+                      {days.map((d) => (
+                        <th key={isoDate(d)} style={{ padding: "3px 3px", fontSize: 10, fontWeight: 600, color: SUB, background: "#FAFBFD", borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, minHeight: 18, wordBreak: "break-all", lineHeight: 1.25 }}>
+                          {heads[isoDate(d)]?.note || "\u00a0"}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      {days.map((d) => {
+                        const ds = isoDate(d);
+                        const cell = schedule?.[driverId]?.[ds];
+                        const t = cellText(schedule, driverId, ds);
+                        const off = t.trim().startsWith("休");
+                        const noOT = /[✕✖×]/.test(t);
+                        return (
+                          <td key={ds} style={{ padding: "14px 3px", textAlign: "center", fontSize: 13.5, fontWeight: 800, borderLeft: `1px solid ${LINE}`, wordBreak: "break-all", lineHeight: 1.3, background: cell?.bg || (off ? "#F1F3F6" : noOT ? "#FFF3E0" : "#FFF"), color: cell?.fg || (off ? "#D92D20" : INK) }}>
+                            {t || <span style={{ color: SUB, fontWeight: 400 }}>-</span>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {memo && (
+              <Card style={{ marginTop: 10, padding: "10px 12px" }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: SUB, marginBottom: 3 }}>メモ</div>
+                <div style={{ fontSize: 13, color: INK, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{memo}</div>
+              </Card>
+            )}
+            <div style={{ fontSize: 10.5, color: SUB, textAlign: "center", marginTop: 8 }}>※シフトの閲覧のみできます(横にスクロールできます)。<b>✕</b>は残業不可の印です。変更が必要な場合は事務所にご連絡ください。</div>
+          </div>
+        );
+      })()}
 
       {tab === "uketsuke" && (
         !scheduleLoaded ? (

@@ -64,6 +64,17 @@ async function migrate() {
   return migrated;
 }
 
+// 相手の画面に「新着/既読の変更があった」ことをリアルタイムで知らせる(失敗しても処理は続ける)
+async function ping(thread) {
+  if (!SB_KEY) return;
+  try {
+    await fetch(`${SB_URL}/realtime/v1/api/broadcast`, {
+      method: "POST", headers: { apikey: SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ topic: `msg:${thread}`, event: "ping", payload: {}, private: false }] }),
+    });
+  } catch (e) { /* 定期更新で反映される */ }
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
@@ -114,6 +125,7 @@ export default async function handler(req, res) {
           const cur = await legacyThread(thread);
           if (cur.length) await kvSet(`kanri:messages:${thread}`, cur.map((m) => ({ ...m, [office ? "readByOffice" : "readByUser"]: true })));
         }
+        await ping(thread);
         return res.status(200).json({ ok: true });
       }
       const text = String(body.text || "").slice(0, 4000);
@@ -124,6 +136,7 @@ export default async function handler(req, res) {
           method: "POST", headers: { Prefer: "return=representation" },
           body: JSON.stringify({ thread_id: thread, from_kind: from, sender: body.sender || null, body: text, read_by_office: from === "office", read_by_user: from === "user" }),
         });
+        await ping(thread);
         return res.status(200).json({ message: toMsg(rows[0]) });
       }
       const cur = await legacyThread(thread);

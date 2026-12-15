@@ -55,6 +55,9 @@ export default async function handler(req, res) {
     const password = String(body.password || "").trim();
     const staff = (await loadStaff()).find((s) => s.loginId === loginId && s.password === password);
     if (!loginId || !password || !staff) return res.status(401).json({ error: "invalid" });
+    // 「ドライバーのみ」の人は管理システム(受付表・メッセージ)には入れない
+    const vr = staff.viewRole || "operator";
+    if (vr !== "owner" && vr !== "operator") return res.status(403).json({ error: "no-access" });
 
     const email = `staff-${String(staff.id).toLowerCase().replace(/[^a-z0-9]/g, "")}@office.d-system.app`;
     const pw = internalPassword(staff.id);

@@ -3,39 +3,74 @@ import { AREAS, COLORS, Card, DRIVER_STATUS, DRIVER_SHIFT, SHOP_OPTIONS, CAST_CL
 import { geocodeAddress } from "../mapsLoader.js";
 
 // ============================================================
-// ドライバー編集モーダル
-function DriverEditModal({ driver, onClose, onSave }) {
-  const [f, setF] = useState({ ...driver, shift: driver.shift || "day" });
+// スタッフ登録(ドライバーもここで管理する)
+//  ・「ドライバー」欄にチェックが入っている人がドライバー(事務との兼務もOK)
+//  ・権限グループ: 経営者 / オペレーター(管理画面あり) / ドライバーのみ(管理画面には入れない)
+const ROLE_KEYS = ["owner", "operator", "driver"];
+const ROLE_CSV_LABEL = { owner: "経営者", operator: "オペレーター", driver: "ドライバーのみ" };
+const ROLE_FROM_CSV = { 経営者: "owner", オーナー: "owner", owner: "owner", オペレーター: "operator", operator: "operator", ドライバーのみ: "driver", ドライバー: "driver", driver: "driver" };
+const STAFF_CSV_HEADER = "name,loginId,password,role,driver,car,shift";
+const isMark = (v) => ["○", "〇", "◯", "1", "true", "yes", "y", "はい", "ドライバー"].includes(String(v || "").trim().toLowerCase());
+const roleName = (k) => INITIAL_VIEW_ROLES[k || "operator"]?.label || "-";
+const ROLE_OPTION_LABELS = Object.fromEntries(ROLE_KEYS.map((k) => [k, roleName(k)]));
+
+function ShiftButtons({ value, onChange }) {
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 6, fontWeight: 600 }}>昼夜区分</div>
+      <div style={{ display: "flex", gap: 8 }}>
+        {Object.entries(DRIVER_SHIFT).map(([key, label]) => (
+          <button key={key} type="button" onClick={() => onChange(key)} style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: `2px solid ${value === key ? COLORS.accent : COLORS.border}`, background: value === key ? COLORS.accentBg : "#FFF", color: value === key ? COLORS.accentDark : COLORS.textSub, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+            {value === key ? "✓ " : ""}{label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+function DriverCheck({ checked, onChange }) {
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 14px", fontSize: 13.5, fontWeight: 700, color: COLORS.textMain, cursor: "pointer" }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ width: 18, height: 18, cursor: "pointer" }} />
+      ドライバー(送迎を担当する)
+    </label>
+  );
+}
+
+function StaffEditModal({ person, isSelf, onClose, onSave, loginIdTaken }) {
+  const [f, setF] = useState({ name: person.name || "", viewRole: person.viewRole || "operator", isDriver: !!person.isDriver, car: person.car || "", shift: person.shift || "day", loginId: person.loginId || "", password: person.password || "" });
+  const [err, setErr] = useState("");
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const save = () => {
-    onSave({ ...driver, name: f.name.trim() || driver.name, car: f.car.trim(), area: f.area.trim(), wage: f.wage === "" ? "" : Number(f.wage) || 0, loginId: f.loginId.trim(), password: f.password.trim(), shift: f.shift });
+    if (!f.name.trim()) { setErr("氏名を入力してください"); return; }
+    if (!f.loginId.trim() || !f.password.trim()) { setErr("ログインID・パスワードを入力してください"); return; }
+    if (loginIdTaken(f.loginId.trim(), person.id)) { setErr("このログインIDは他の人がすでに使っています"); return; }
+    onSave({ ...person, name: f.name.trim(), viewRole: f.viewRole, isDriver: f.isDriver, car: f.car.trim(), shift: f.shift, loginId: f.loginId.trim(), password: f.password.trim() });
     onClose();
   };
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,23,35,0.45)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: "#FFF", borderRadius: 16, width: "100%", maxWidth: 420, padding: 24, boxShadow: "0 12px 40px rgba(0,0,0,0.25)" }}>
-        <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.textMain, marginBottom: 16 }}>ドライバー編集</div>
-        <TextField label="ドライバー名" value={f.name} onChange={(v) => set("name", v)} />
-        <div style={{ marginBottom: 14 }}>
-          <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 6, fontWeight: 600 }}>昼夜区分</div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {Object.entries(DRIVER_SHIFT).map(([key, label]) => (
-              <button key={key} onClick={() => set("shift", key)} style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: `2px solid ${f.shift === key ? COLORS.accent : COLORS.border}`, background: f.shift === key ? COLORS.accentBg : "#FFF", color: f.shift === key ? COLORS.accentDark : COLORS.textSub, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-                {f.shift === key ? "✓ " : ""}{label}
-              </button>
-            ))}
-          </div>
-        </div>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: "#FFF", borderRadius: 16, width: "100%", maxWidth: 420, maxHeight: "92vh", overflowY: "auto", padding: 24, boxShadow: "0 12px 40px rgba(0,0,0,0.25)" }}>
+        <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.textMain, marginBottom: 16 }}>スタッフ編集</div>
+        <TextField label="氏名" value={f.name} onChange={(v) => set("name", v)} />
+        {isSelf ? (
+          <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>権限グループ: <b>{roleName(f.viewRole)}</b>(自分自身の権限は変更できません)</div>
+        ) : (
+          <SelectField label="権限グループ" value={f.viewRole} onChange={(v) => set("viewRole", v)} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
+        )}
+        <DriverCheck checked={f.isDriver} onChange={(v) => set("isDriver", v)} />
+        {f.isDriver && (
+          <>
+            <ShiftButtons value={f.shift} onChange={(v) => set("shift", v)} />
+            <TextField label="車両番号(空欄可)" value={f.car} onChange={(v) => set("car", v)} placeholder="例: 5号車" />
+          </>
+        )}
+        <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・ドライバーアプリ共通)</div>
         <div style={{ display: "flex", gap: 10 }}>
-          <div style={{ flex: 1 }}><TextField label="車両番号" value={f.car} onChange={(v) => set("car", v)} placeholder="例: 5号車" /></div>
-          <div style={{ flex: 1 }}><TextField label="エリア" value={f.area || ""} onChange={(v) => set("area", v)} placeholder="例: 中央区" /></div>
+          <div style={{ flex: 1 }}><TextField label="ログインID" value={f.loginId} onChange={(v) => set("loginId", v)} /></div>
+          <div style={{ flex: 1 }}><TextField label="パスワード" value={f.password} onChange={(v) => set("password", v)} type="password" /></div>
         </div>
-        <TextField label="時給(円)" value={f.wage === 0 ? "" : String(f.wage ?? "")} onChange={(v) => set("wage", v)} type="number" placeholder="未設定" />
-        <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ドライバーアプリ ログイン情報</div>
-        <div style={{ display: "flex", gap: 10 }}>
-          <div style={{ flex: 1 }}><TextField label="ログインID" value={f.loginId || ""} onChange={(v) => set("loginId", v)} /></div>
-          <div style={{ flex: 1 }}><TextField label="パスワード" value={f.password || ""} onChange={(v) => set("password", v)} type="password" /></div>
-        </div>
+        {err && <div style={{ fontSize: 12, color: COLORS.red, marginBottom: 8 }}>{err}</div>}
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
           <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 8, border: `1px solid ${COLORS.border}`, background: "transparent", color: COLORS.textSub, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>キャンセル</button>
           <PrimaryButton onClick={save} style={{ flex: 1 }}>保存する</PrimaryButton>
@@ -45,24 +80,45 @@ function DriverEditModal({ driver, onClose, onSave }) {
   );
 }
 
-export function DriverRegisterForm({ drivers, setDrivers }) {
-  const [name, setName] = useState(""); const [car, setCar] = useState(""); const [wage, setWage] = useState("");
-  const [loginId, setLoginId] = useState(""); const [password, setPassword] = useState(""); const [msg, setMsg] = useState("");
-  const [driverShift, setDriverShift] = useState("day");
+export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
+  const [name, setName] = useState("");
+  const [viewRole, setViewRoleField] = useState("operator");
+  const [isDriver, setIsDriver] = useState(false); const [shift, setShift] = useState("day"); const [car, setCar] = useState("");
+  const [loginId, setLoginId] = useState(""); const [password, setPassword] = useState("");
+  const [msg, setMsg] = useState(""); const [msgErr, setMsgErr] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [csvMsg, setCsvMsg] = useState(""); const [csvBusy, setCsvBusy] = useState(false);
-  const submit = () => {
-    if (!name.trim()) { setMsg("ドライバー名を入力してください"); return; }
-    if (!loginId.trim() || !password.trim()) { setMsg("ログインID・パスワードを入力してください(ドライバーアプリのログインに使用します)"); return; }
-    setDrivers((prev) => [...prev, { id: `d${Date.now()}`, name: name.trim(), car: car.trim(), status: "waiting", area: "", pos: { x: 50, y: 50 }, note: "待機中", wage: wage === "" ? "" : (Number(wage) || 0), hours: 0, loginId: loginId.trim(), password: password.trim(), shift: driverShift }]);
-    setMsg(`${name}を登録しました`); setName(""); setCar(""); setWage(""); setLoginId(""); setPassword(""); setDriverShift("day");
+  const flash = (t, err = false) => { setMsg(t); setMsgErr(err); };
+  const loginIdTaken = (lid, exceptId) => staff.some((s) => s.id !== exceptId && s.loginId && s.loginId === lid);
+  const driverCount = staff.filter((s) => s.isDriver).length;
+
+  const add = () => {
+    if (!isOwner) { flash("スタッフの追加は経営者のみ行えます。", true); return; }
+    if (!name.trim()) { flash("氏名を入力してください", true); return; }
+    if (!loginId.trim() || !password.trim()) { flash("ログインID・パスワードを入力してください(管理システム・ドライバーアプリのログインに使用します)", true); return; }
+    if (loginIdTaken(loginId.trim())) { flash("このログインIDはすでに使われています", true); return; }
+    setStaff((prev) => [...prev, { id: `s${Date.now()}`, name: name.trim(), viewRole, isDriver, car: car.trim(), shift, loginId: loginId.trim(), password: password.trim() }]);
+    flash(`${name.trim()}を登録しました`);
+    setName(""); setLoginId(""); setPassword(""); setIsDriver(false); setCar(""); setShift("day"); setViewRoleField("operator");
   };
-  const removeDriver = (id) => { if (window.confirm("このドライバーを削除しますか？")) setDrivers((prev) => prev.filter((d) => d.id !== id)); };
-  const moveDriver = (id, dir) => setDrivers((prev) => {
-    const i = prev.findIndex((d) => d.id === id); const j = i + dir;
-    if (i < 0 || j < 0 || j >= prev.length) return prev;
-    const next = [...prev]; [next[i], next[j]] = [next[j], next[i]]; return next;
-  });
+  const remove = (id) => {
+    if (!isOwner) { flash("スタッフの削除は経営者のみ行えます。", true); return; }
+    if (id === myStaffId) { flash("自分自身は削除できません。", true); return; }
+    if (!window.confirm("このスタッフを削除しますか？")) return;
+    setStaff((prev) => prev.filter((s) => s.id !== id));
+  };
+  const toggleDriver = (id) => {
+    if (!isOwner) return;
+    setStaff((prev) => prev.map((s) => s.id === id ? { ...s, isDriver: !s.isDriver } : s));
+  };
+  const move = (id, dir) => {
+    if (!isOwner) return;
+    setStaff((prev) => {
+      const i = prev.findIndex((s) => s.id === id); const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = [...prev]; [next[i], next[j]] = [next[j], next[i]]; return next;
+    });
+  };
   const fmtLastLogin = (iso) => {
     if (!iso) return "-";
     const d = new Date(iso); if (isNaN(d.getTime())) return "-";
@@ -70,14 +126,13 @@ export function DriverRegisterForm({ drivers, setDrivers }) {
     return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
 
-  // CSV列: name,car,area,wage,loginId,password (差分はログインIDで判定：一意なため)
-  const DRIVER_CSV_HEADER = "name,car,area,wage,loginId,password,shift";
-  const exportDriverCSV = () => {
-    const body = drivers.map((d) => [d.name, d.car || "", d.area || "", d.wage === "" || d.wage == null ? "" : d.wage, d.loginId || "", d.password || "", DRIVER_SHIFT[d.shift || "day"]].map(csvEscape).join(",")).join("\n");
-    const blob = new Blob(["\uFEFF" + DRIVER_CSV_HEADER + "\n" + body], { type: "text/csv;charset=utf-8;" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "drivers.csv"; a.click();
+  // CSV(差分はログインIDで判定：同IDは上書き・新規IDは追加・CSVに無い既存は保持)
+  const exportCSV = () => {
+    const body = staff.map((s) => [s.name, s.loginId || "", s.password || "", ROLE_CSV_LABEL[s.viewRole || "operator"] || "", s.isDriver ? "○" : "", s.car || "", DRIVER_SHIFT[s.shift || "day"]].map(csvEscape).join(",")).join("\n");
+    const blob = new Blob(["﻿" + STAFF_CSV_HEADER + "\n" + body], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "staff.csv"; a.click();
   };
-  const importDriverCSV = async (e) => {
+  const importCSV = async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     setCsvBusy(true);
     const text = await readCSVFile(file);
@@ -85,75 +140,79 @@ export function DriverRegisterForm({ drivers, setDrivers }) {
     let start = 0;
     if (rowsRaw[0] && (rowsRaw[0][0] || "").trim().toLowerCase() === "name") start = 1;
     const shiftMap = { 昼: "day", 夜: "night", day: "day", night: "night" };
-    const incoming = rowsRaw.slice(start).map((r) => ({
-      name: (r[0] || "").trim(), car: (r[1] || "").trim(), area: (r[2] || "").trim(),
-      wage: (r[3] || "").trim(), loginId: (r[4] || "").trim(), password: (r[5] || "").trim(),
-      shift: shiftMap[(r[6] || "").trim()] || "day",
-    })).filter((r) => r.name && r.loginId);
-    if (incoming.length === 0) { setCsvMsg("取り込める行がありませんでした。1行目はヘッダー(name,car,area,wage,loginId,password,shift)にしてください。"); setCsvBusy(false); e.target.value = ""; return; }
-
-    // 差分判定はログインID(loginId)で行う：同IDは上書き、CSVに無い既存IDは保持、新規IDは追加
-    const byLogin = new Map(drivers.map((d) => [d.loginId, d]));
+    const incoming = rowsRaw.slice(start).map((r) => {
+      const roleRaw = (r[3] || "").trim();
+      return {
+        name: (r[0] || "").trim(), loginId: (r[1] || "").trim(), password: (r[2] || "").trim(),
+        role: ROLE_FROM_CSV[roleRaw] || ROLE_FROM_CSV[roleRaw.toLowerCase()] || "",
+        driver: isMark(r[4]), car: (r[5] || "").trim(), shift: shiftMap[(r[6] || "").trim()] || "day",
+      };
+    }).filter((r) => r.name && r.loginId);
+    if (incoming.length === 0) { setCsvMsg(`取り込める行がありませんでした。1行目はヘッダー(${STAFF_CSV_HEADER})にしてください。`); setCsvBusy(false); e.target.value = ""; return; }
+    const byLogin = new Map(staff.map((s) => [s.loginId, s]));
     let updated = 0, added = 0;
-    incoming.forEach((inc) => {
+    incoming.forEach((inc, i) => {
       const ex = byLogin.get(inc.loginId);
-      const wageVal = inc.wage === "" ? "" : (Number(inc.wage) || 0);
       if (ex) {
-        byLogin.set(inc.loginId, { ...ex, name: inc.name, car: inc.car, area: inc.area, wage: wageVal, password: inc.password || ex.password, shift: inc.shift });
+        const keepRole = ex.id === myStaffId || !inc.role; // 自分の権限は変えない
+        byLogin.set(inc.loginId, { ...ex, name: inc.name, password: inc.password || ex.password, viewRole: keepRole ? (ex.viewRole || "operator") : inc.role, isDriver: inc.driver, car: inc.car, shift: inc.shift });
         updated++;
       } else {
-        byLogin.set(inc.loginId, {
-          id: `d${Date.now()}${added}`, name: inc.name, car: inc.car, status: "waiting", area: inc.area,
-          pos: { x: 50, y: 50 }, note: inc.area ? `${inc.area}で待機中` : "待機中", wage: wageVal, hours: 0,
-          loginId: inc.loginId, password: inc.password || "pass1234", shift: inc.shift,
-        });
+        byLogin.set(inc.loginId, { id: `s${Date.now()}${i}`, name: inc.name, loginId: inc.loginId, password: inc.password || "pass1234", viewRole: inc.role || (inc.driver ? "driver" : "operator"), isDriver: inc.driver, car: inc.car, shift: inc.shift });
         added++;
       }
     });
-    setDrivers(Array.from(byLogin.values()));
+    setStaff(Array.from(byLogin.values()));
     setCsvBusy(false);
     setCsvMsg(`取り込み完了：更新${updated}件・新規追加${added}件(差分はログインIDで判定)。`);
     e.target.value = "";
   };
 
+  const btnSm = (color) => ({ padding: "4px 10px", borderRadius: 6, border: `1px solid ${color}`, background: "transparent", color, fontSize: 11, fontWeight: 600, cursor: "pointer" });
   return (
     <div>
       <Card style={{ marginBottom: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain }}>ドライバー一覧(全{drivers.length}名)</div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={exportDriverCSV} style={{ padding: "7px 14px", borderRadius: 8, border: `1px solid ${COLORS.accent}`, background: "transparent", color: COLORS.accent, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>CSVエクスポート</button>
-            <label style={{ padding: "7px 14px", borderRadius: 8, border: "none", background: csvBusy ? "#C7D0DB" : COLORS.accent, color: "#FFF", fontSize: 12, fontWeight: 700, cursor: csvBusy ? "default" : "pointer" }}>
-              {csvBusy ? "取込中…" : "CSVインポート"}
-              <input type="file" accept=".csv,text/csv" onChange={importDriverCSV} disabled={csvBusy} style={{ display: "none" }} />
-            </label>
-          </div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 8 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain }}>スタッフ一覧(全{staff.length}名 ／ うちドライバー{driverCount}名)</div>
+          {isOwner && (
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={exportCSV} style={{ padding: "7px 14px", borderRadius: 8, border: `1px solid ${COLORS.accent}`, background: "transparent", color: COLORS.accent, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>CSVエクスポート</button>
+              <label style={{ padding: "7px 14px", borderRadius: 8, border: "none", background: csvBusy ? "#C7D0DB" : COLORS.accent, color: "#FFF", fontSize: 12, fontWeight: 700, cursor: csvBusy ? "default" : "pointer" }}>
+                {csvBusy ? "取込中…" : "CSVインポート"}
+                <input type="file" accept=".csv,text/csv" onChange={importCSV} disabled={csvBusy} style={{ display: "none" }} />
+              </label>
+            </div>
+          )}
         </div>
+        {!isOwner && <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 8 }}>※スタッフの追加・削除・編集は経営者のみ行えます。</div>}
         {csvMsg && <div style={{ marginBottom: 10, fontSize: 12, color: COLORS.accent, background: "#EDF3FA", padding: "8px 12px", borderRadius: 8 }}>{csvMsg}</div>}
-        <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{DRIVER_CSV_HEADER}(shiftは「昼」「夜」) ／ 差分は<strong>ログインID</strong>で判定(同IDは上書き・新規IDは追加・CSVに無い既存は保持)</div>
-        <div className="table-scroll" style={{ maxHeight: 320, overflowY: "auto", border: `1px solid ${COLORS.border}`, borderRadius: 10 }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
-            <thead><tr style={{ background: "#EDF3FA" }}>{["", "車両", "氏名", "昼夜", "状態", "エリア", "時給", "ログインID", "最終ログイン", ""].map((h) => <th key={h} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: COLORS.textSub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#EDF3FA" }}>{h}</th>)}</tr></thead>
+        {isOwner && <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{STAFF_CSV_HEADER}(roleは「経営者」「オペレーター」「ドライバーのみ」、driverはドライバーなら「○」、shiftは「昼」「夜」) ／ 差分は<strong>ログインID</strong>で判定</div>}
+        <div className="table-scroll" style={{ maxHeight: 420, overflowY: "auto", border: `1px solid ${COLORS.border}`, borderRadius: 10 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 820 }}>
+            <thead><tr style={{ background: "#EDF3FA" }}>{["", "氏名", "権限", "ドライバー", "昼夜", "車両", "ログインID", "最終ログイン", ""].map((h, i) => <th key={i} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: COLORS.textSub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#EDF3FA" }}>{h}</th>)}</tr></thead>
             <tbody>
-              {drivers.map((d, idx) => (
-                <tr key={d.id} style={{ borderTop: `1px solid ${COLORS.border}` }}>
+              {staff.map((s, idx) => (
+                <tr key={s.id} style={{ borderTop: `1px solid ${COLORS.border}` }}>
                   <td style={{ padding: "8px 6px" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                      <button onClick={() => moveDriver(d.id, -1)} disabled={idx === 0} style={{ border: "none", background: "none", cursor: idx === 0 ? "default" : "pointer", color: idx === 0 ? "#CBD3DB" : COLORS.textSub, fontSize: 11, padding: 0, lineHeight: 1 }}>▲</button>
-                      <button onClick={() => moveDriver(d.id, 1)} disabled={idx === drivers.length - 1} style={{ border: "none", background: "none", cursor: idx === drivers.length - 1 ? "default" : "pointer", color: idx === drivers.length - 1 ? "#CBD3DB" : COLORS.textSub, fontSize: 11, padding: 0, lineHeight: 1 }}>▼</button>
-                    </div>
+                    {isOwner && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                        <button onClick={() => move(s.id, -1)} disabled={idx === 0} style={{ border: "none", background: "none", cursor: idx === 0 ? "default" : "pointer", color: idx === 0 ? "#CBD3DB" : COLORS.textSub, fontSize: 11, padding: 0, lineHeight: 1 }}>▲</button>
+                        <button onClick={() => move(s.id, 1)} disabled={idx === staff.length - 1} style={{ border: "none", background: "none", cursor: idx === staff.length - 1 ? "default" : "pointer", color: idx === staff.length - 1 ? "#CBD3DB" : COLORS.textSub, fontSize: 11, padding: 0, lineHeight: 1 }}>▼</button>
+                      </div>
+                    )}
                   </td>
-                  <td style={{ padding: "8px 10px", fontSize: 13, fontWeight: 600, color: COLORS.textMain, whiteSpace: "nowrap" }}>{d.car || "-"}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 13, color: COLORS.textMain, whiteSpace: "nowrap" }}>{d.name}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 11 }}><span style={{ fontWeight: 700, color: (d.shift || "day") === "night" ? "#5C6BC0" : "#E08A1E" }}>{DRIVER_SHIFT[d.shift || "day"]}</span></td>
-                  <td style={{ padding: "8px 10px", fontSize: 11 }}><span style={{ fontWeight: 700, color: DRIVER_STATUS[d.status]?.color }}>{DRIVER_STATUS[d.status]?.label}</span></td>
-                  <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textSub }}>{d.area || "-"}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textMain }}>{d.wage === "" || d.wage == null ? "-" : <Yen value={d.wage} />}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textSub, fontFamily: "'JetBrains Mono', monospace" }}>{d.loginId || "-"}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 11.5, color: COLORS.textSub, whiteSpace: "nowrap" }}>{fmtLastLogin(d.lastLoginAt)}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 13, color: COLORS.textMain, whiteSpace: "nowrap", fontWeight: 600 }}>{s.name}{s.id === myStaffId ? <span style={{ fontWeight: 400, color: COLORS.textSub }}>(自分)</span> : ""}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 11.5, whiteSpace: "nowrap", fontWeight: 700, color: s.viewRole === "owner" ? COLORS.accent : s.viewRole === "driver" ? COLORS.textSub : COLORS.textMain }}>{roleName(s.viewRole)}</td>
+                  <td style={{ padding: "8px 10px", textAlign: "center" }}>
+                    <input type="checkbox" checked={!!s.isDriver} disabled={!isOwner} onChange={() => toggleDriver(s.id)} style={{ width: 17, height: 17, cursor: isOwner ? "pointer" : "default" }} />
+                  </td>
+                  <td style={{ padding: "8px 10px", fontSize: 11 }}>{s.isDriver ? <span style={{ fontWeight: 700, color: (s.shift || "day") === "night" ? "#5C6BC0" : "#E08A1E" }}>{DRIVER_SHIFT[s.shift || "day"]}</span> : <span style={{ color: COLORS.textSub }}>-</span>}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 12.5, color: COLORS.textMain, whiteSpace: "nowrap" }}>{s.isDriver ? (s.car || "-") : "-"}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textSub, fontFamily: "'JetBrains Mono', monospace" }}>{s.loginId || "-"}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 11.5, color: COLORS.textSub, whiteSpace: "nowrap" }}>{s.isDriver ? fmtLastLogin(s.lastLoginAt) : "-"}</td>
                   <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
-                    <button onClick={() => setEditTarget(d)} style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${COLORS.accent}`, background: "transparent", color: COLORS.accent, fontSize: 11, fontWeight: 600, cursor: "pointer", marginRight: 6 }}>編集</button>
-                    <button onClick={() => removeDriver(d.id)} style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${COLORS.red}`, background: "transparent", color: COLORS.red, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>削除</button>
+                    {isOwner && <button onClick={() => setEditTarget(s)} style={{ ...btnSm(COLORS.accent), marginRight: 6 }}>編集</button>}
+                    {isOwner && s.id !== myStaffId && <button onClick={() => remove(s.id)} style={btnSm(COLORS.red)}>削除</button>}
                   </td>
                 </tr>
               ))}
@@ -162,98 +221,34 @@ export function DriverRegisterForm({ drivers, setDrivers }) {
         </div>
       </Card>
 
-      <Card>
-      <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain, marginBottom: 14 }}>ドライバー登録</div>
-      <TextField label="ドライバー名" value={name} onChange={setName} placeholder="例: 山田" />
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 6, fontWeight: 600 }}>昼夜区分</div>
-        <div style={{ display: "flex", gap: 8 }}>
-          {Object.entries(DRIVER_SHIFT).map(([key, label]) => (
-            <button key={key} onClick={() => setDriverShift(key)} style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: `2px solid ${driverShift === key ? COLORS.accent : COLORS.border}`, background: driverShift === key ? COLORS.accentBg : "#FFF", color: driverShift === key ? COLORS.accentDark : COLORS.textSub, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-              {driverShift === key ? "✓ " : ""}{label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div style={{ display: "flex", gap: 10 }}>
-        <div style={{ flex: 1 }}><TextField label="車両番号(空欄可)" value={car} onChange={setCar} placeholder="例: 5号車" /></div>
-        <div style={{ flex: 1 }}><TextField label="時給(円・空欄可)" value={wage} onChange={setWage} type="number" placeholder="未設定" /></div>
-      </div>
-      <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ドライバーアプリ ログイン情報</div>
-      <div style={{ display: "flex", gap: 10 }}>
-        <div style={{ flex: 1 }}><TextField label="ログインID" value={loginId} onChange={setLoginId} placeholder="例: yamada" /></div>
-        <div style={{ flex: 1 }}><TextField label="パスワード" value={password} onChange={setPassword} placeholder="半角英数字" type="password" /></div>
-      </div>
-      <PrimaryButton onClick={submit}>登録する</PrimaryButton>
-      {msg && <div style={{ marginTop: 10, fontSize: 12, color: COLORS.green }}>{msg}</div>}
-      <div style={{ fontSize: 11, color: COLORS.textSub, marginTop: 8 }}>※このID・パスワードは今後ドライバーアプリのログインに使用する想定です(現在アプリ側は仮ログインのままです)。</div>
-      </Card>
-
-      {editTarget && (
-        <DriverEditModal driver={editTarget} onClose={() => setEditTarget(null)}
-          onSave={(updated) => setDrivers((prev) => prev.map((d) => d.id === updated.id ? updated : d))} />
-      )}
-    </div>
-  );
-}
-export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
-  const [name, setName] = useState("");
-  const [viewRole, setViewRoleField] = useState("operator");
-  const [loginId, setLoginId] = useState(""); const [password, setPassword] = useState(""); const [msg, setMsg] = useState("");
-
-  const add = () => {
-    if (!isOwner) { setMsg("スタッフの追加は経営者のみ行えます。"); return; }
-    if (!name.trim()) return;
-    if (!loginId.trim() || !password.trim()) { setMsg("ログインID・パスワードを入力してください(管理システムのログインに使用します)"); return; }
-    setStaff((prev) => [...prev, { id: `s${Date.now()}`, name: name.trim(), viewRole, loginId: loginId.trim(), password: password.trim() }]);
-    setName(""); setLoginId(""); setPassword(""); setMsg(`${name}を登録しました`);
-  };
-  const remove = (id) => {
-    if (!isOwner) { setMsg("スタッフの削除は経営者のみ行えます。"); return; }
-    if (id === myStaffId) { setMsg("自分自身は削除できません。"); return; }
-    if (!window.confirm("このスタッフを削除しますか？")) return;
-    setStaff((prev) => prev.filter((s) => s.id !== id));
-  };
-  const updateViewRole = (id, vr) => {
-    if (!isOwner) return;
-    setStaff((prev) => prev.map((s) => s.id === id ? { ...s, viewRole: vr } : s));
-  };
-
-  return (
-    <Card>
-      <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain, marginBottom: 4 }}>スタッフ登録</div>
-      {!isOwner && <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 10 }}>※スタッフの追加・削除・権限変更は経営者のみ行えます。</div>}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
-        {staff.map((s) => (
-          <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: COLORS.textMain, padding: "6px 10px", background: "#EDF3FA", borderRadius: 8 }}>
-            <span style={{ flex: 1 }}>{s.name}{s.id === myStaffId ? "(自分)" : ""}</span>
-            {isOwner ? (
-              <select value={s.viewRole || "operator"} onChange={(e) => updateViewRole(s.id, e.target.value)} style={{ padding: "4px 8px", borderRadius: 6, border: `1px solid ${COLORS.border}`, fontSize: 12 }}>
-                {Object.entries(INITIAL_VIEW_ROLES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-              </select>
-            ) : (
-              <span style={{ fontSize: 11.5, color: COLORS.accent, fontWeight: 700 }}>{INITIAL_VIEW_ROLES[s.viewRole || "operator"]?.label}</span>
-            )}
-            {isOwner && s.id !== myStaffId && (
-              <button onClick={() => remove(s.id)} style={{ border: "none", background: "none", color: COLORS.red, cursor: "pointer", fontSize: 15 }}>×</button>
-            )}
-          </div>
-        ))}
-      </div>
       {isOwner && (
-        <>
+        <Card>
+          <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain, marginBottom: 14 }}>スタッフ登録</div>
           <TextField label="氏名" value={name} onChange={setName} placeholder="例: 田中" />
-          <SelectField label="権限グループ" value={viewRole} onChange={setViewRoleField} options={Object.keys(INITIAL_VIEW_ROLES)} optionLabels={Object.fromEntries(Object.entries(INITIAL_VIEW_ROLES).map(([k, v]) => [k, v.label]))} />
-          <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>管理システム ログイン情報</div>
+          <SelectField label="権限グループ" value={viewRole} onChange={setViewRoleField} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
+          <DriverCheck checked={isDriver} onChange={setIsDriver} />
+          {isDriver && (
+            <>
+              <ShiftButtons value={shift} onChange={setShift} />
+              <TextField label="車両番号(空欄可)" value={car} onChange={setCar} placeholder="例: 5号車" />
+            </>
+          )}
+          <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・ドライバーアプリ共通)</div>
           <div style={{ display: "flex", gap: 10 }}>
             <div style={{ flex: 1 }}><TextField label="ログインID" value={loginId} onChange={setLoginId} placeholder="例: tanaka" /></div>
             <div style={{ flex: 1 }}><TextField label="パスワード" value={password} onChange={setPassword} placeholder="半角英数字" type="password" /></div>
           </div>
           <PrimaryButton onClick={add}>スタッフを追加</PrimaryButton>
-        </>
+          <div style={{ fontSize: 11, color: COLORS.textSub, marginTop: 8 }}>※ドライバーだけの人は権限を「ドライバーのみ」に、事務と兼務の人は「オペレーター」にして「ドライバー」にチェックを入れてください。</div>
+        </Card>
       )}
-      {msg && <div style={{ marginTop: 10, fontSize: 12, color: msg.includes("のみ") || msg.includes("できません") ? COLORS.red : COLORS.green }}>{msg}</div>}
-    </Card>
+      {msg && <div style={{ marginTop: 10, fontSize: 12, color: msgErr ? COLORS.red : COLORS.green }}>{msg}</div>}
+
+      {editTarget && (
+        <StaffEditModal person={editTarget} isSelf={editTarget.id === myStaffId} loginIdTaken={loginIdTaken} onClose={() => setEditTarget(null)}
+          onSave={(updated) => setStaff((prev) => prev.map((s) => s.id === updated.id ? updated : s))} />
+      )}
+    </div>
   );
 }
 export function MasterForm({ courses, setCourses, options, setOptions }) {
@@ -557,7 +552,8 @@ export function SecurityForm() {
 }
 
 // 権限グループごとのタブ閲覧可否を管理(経営者のみ編集可能)
-export function ViewRolePermissionForm({ staff, setStaff, isOwner }) {
+export function ViewRolePermissionForm({ staff: allStaff, setStaff, isOwner }) {
+  const staff = allStaff.filter((s) => s.viewRole !== "driver"); // 「ドライバーのみ」は管理画面に入れないので表に出さない
   if (!isOwner) {
     return (
       <Card>
@@ -819,18 +815,17 @@ export function HotelForm({ hotels, setHotels, office, setOffice }) {
 }
 
 export const SETTINGS_SUBTABS = [
-  { key: "driver", label: "ドライバー登録" }, { key: "staff", label: "スタッフ登録" }, { key: "master", label: "料金設定" }, { key: "transport", label: "交通費設定" }, { key: "permissions", label: "権限管理" }, { key: "security", label: "セキュリティ" },
+  { key: "staff", label: "スタッフ登録" }, { key: "master", label: "料金設定" }, { key: "transport", label: "交通費設定" }, { key: "permissions", label: "権限管理" }, { key: "security", label: "セキュリティ" },
 ];
-export function SettingsTab({ setCasts, drivers, setDrivers, hotels, setHotels, office, setOffice, staff, setStaff, courses, setCourses, options, setOptions, transportFees, setTransportFees, setReservations, syncMsg, viewRoles, setViewRoles, isOwner, myStaffId }) {
-  const [sub, setSub] = useState("driver");
+export function SettingsTab({ setCasts, hotels, setHotels, office, setOffice, staff, setStaff, courses, setCourses, options, setOptions, transportFees, setTransportFees, setReservations, syncMsg, viewRoles, setViewRoles, isOwner, myStaffId }) {
+  const [sub, setSub] = useState("staff");
   return (
     <div>
-      <SectionTitle sub="ドライバー・ホテル・スタッフ・項目・セキュリティの管理。キャスト登録はキャスト一覧から行います">設定</SectionTitle>
+      <SectionTitle sub="スタッフ(ドライバー兼務含む)・ホテル・項目・セキュリティの管理。キャスト登録はキャスト一覧から行います">設定</SectionTitle>
       {syncMsg && <div style={{ marginBottom: 12, fontSize: 12, color: COLORS.red, background: "#FBEAE5", padding: "8px 12px", borderRadius: 8 }}>{syncMsg}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {SETTINGS_SUBTABS.map((t) => <button key={t.key} onClick={() => setSub(t.key)} style={{ padding: "8px 16px", borderRadius: 8, border: `1px solid ${sub === t.key ? COLORS.accent : COLORS.border}`, background: sub === t.key ? COLORS.accent : "#FFF", color: sub === t.key ? "#FFF" : COLORS.textMain, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.label}</button>)}
       </div>
-      {sub === "driver" && <DriverRegisterForm drivers={drivers} setDrivers={setDrivers} />}
       {sub === "staff" && <StaffRegisterForm staff={staff} setStaff={setStaff} isOwner={isOwner} myStaffId={myStaffId} />}
       {sub === "master" && <MasterForm courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} />}
       {sub === "transport" && <TransportFeeForm transportFees={transportFees} setTransportFees={setTransportFees} />}

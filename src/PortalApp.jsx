@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { loadGoogleMaps, HOTEL_COORDS, OFFICE_LATLNG } from "./mapsLoader.js";
-import { isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
+import { deriveDrivers, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
 import { useDriverSchedule, getCell, mondayWeek, cellText } from "./tabs/StaffScheduleTab.jsx";
 import { usePing } from "./realtimePing.js";
 import { SHEETS, W, Th, computeShimeiCounts, METHOD_BG, NET_BG } from "./tabs/UketsukeTab.jsx";
@@ -188,7 +188,7 @@ function Login({ theme, app, drivers, casts, onLogin }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const submit = () => {
-    if (app === "driver") {
+    if (app === "driver" && id.trim()) {
       const match = (drivers || []).find((d) => d.loginId === id.trim() && d.password === pw.trim());
       if (match) { setErr(""); onLogin(match.id); return; }
     }
@@ -1117,12 +1117,15 @@ export default function PortalApp() {
     let cancelled = false;
     (async () => {
       const today = isoDate(new Date());
-      const [casts, drivers, hotels, office, reservations] = await Promise.all([
-        apiGet("casts"), apiGet("drivers"), apiGet("hotels"), apiGet("office"), apiGet(`reservations:${today}`),
+      const [casts, staff, legacyDrivers, hotels, office, reservations] = await Promise.all([
+        apiGet("casts"), apiGet("staff"), apiGet("drivers"), apiGet("hotels"), apiGet("office"), apiGet(`reservations:${today}`),
       ]);
       if (cancelled) return;
+      // ドライバー = スタッフ登録で「ドライバー」にチェックの人。まだ旧データが残っていれば(管理画面で移行される前)、その分も一時的に含める
+      const staffList = Array.isArray(staff) ? staff : [];
+      const drivers = deriveDrivers(mergeDriversIntoStaff(staffList, Array.isArray(legacyDrivers) ? legacyDrivers : []) || staffList);
       setData({
-        casts: casts || [], drivers: drivers || [], hotels: hotels || [], office: office || null,
+        casts: casts || [], drivers, hotels: hotels || [], office: office || null,
         reservations: reservations || [], loaded: true,
       });
     })();
@@ -1146,11 +1149,12 @@ export default function PortalApp() {
       if (app === "driver" && id) setDriverId(id);
       if (app === "cast" && id) setCastId(id);
       saveLoginState(app, { authed: true, driverId: app === "driver" ? id : null, castId: app === "cast" ? id : null });
-      // 最終ログイン時刻を記録(設定→ドライバー登録の一覧で確認)。読み込み済みの時だけ保存して上書き事故を防ぐ
-      if (app === "driver" && id && data.loaded && data.drivers.length > 0) {
-        const next = data.drivers.map((d) => d.id === id ? { ...d, lastLoginAt: new Date().toISOString() } : d);
-        setData((prev) => ({ ...prev, drivers: next }));
-        apiSet("drivers", next);
+      // 最終ログイン時刻を記録(設定→スタッフ登録の一覧で確認)。古い一覧で上書きしないよう、最新を取り直してその人の分だけ更新する
+      if (app === "driver" && id && data.loaded) {
+        apiGet("staff").then((fresh) => {
+          if (!Array.isArray(fresh) || !fresh.some((s) => (s.driverId || s.id) === id)) return;
+          apiSet("staff", fresh.map((s) => (s.driverId || s.id) === id ? { ...s, lastLoginAt: new Date().toISOString() } : s));
+        }).catch(() => {});
       }
     }} />;
   }

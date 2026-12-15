@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   COLORS, GLOBAL_CSS, CUSTOMER_COLORS, VIEW_ROLES, INITIAL_VIEW_ROLES, TAB_DEFS, RESTRICTED_TAB_PASSWORD, staffAllowedTabs, migrateShimeiOptions, DAY_DATES, DEFAULT_OFFICE,
-  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_DRIVERS, INITIAL_CUSTOMERS,
+  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_CUSTOMERS, deriveDrivers, mergeDriversIntoStaff,
   INITIAL_HOTELS, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS, INITIAL_TRANSPORT_FEES, INITIAL_EXPENSES,
   usePersistedState, usePersistedReservations, PrimaryButton,
 } from "./shared.jsx";
@@ -115,8 +115,9 @@ function KanriLoginScreen({ staff, onLogin }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const submit = async () => {
-    const match = staff.find((s) => s.loginId === id.trim() && s.password === pw.trim());
+    const match = id.trim() ? staff.find((s) => s.loginId === id.trim() && s.password === pw.trim()) : null;
     if (!match) { setErr("IDまたはパスワードが違います。"); return; }
+    if (match.viewRole === "driver") { setErr("この権限(ドライバーのみ)では管理システムにログインできません。ドライバーアプリをご利用ください。"); return; }
     setErr("");
     await officeSignIn(id.trim(), pw.trim()).catch(() => null); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
     onLogin(match.id);
@@ -169,12 +170,38 @@ export default function KanriApp() {
   const [tab, setTab] = useState("uketsuke");
   const [casts, setCasts, castsSync] = usePersistedState("casts", INITIAL_CASTS);
   const [customers, setCustomers, customersSync] = usePersistedState("customers", INITIAL_CUSTOMERS);
-  const [drivers, setDrivers, driversSync] = usePersistedState("drivers", INITIAL_DRIVERS);
   const [reservations, setReservations, reservationsSync] = usePersistedReservations(DAY_DATES, INITIAL_RESERVATIONS);
   const [hotels, setHotels, hotelsSync] = usePersistedState("hotels", INITIAL_HOTELS);
   const [cars, setCars, carsSync] = usePersistedState("companycars", INITIAL_CARS);
   const [office, setOffice, officeSync] = usePersistedState("office", DEFAULT_OFFICE);
   const [staff, setStaff, staffSync] = usePersistedState("staff", INITIAL_STAFF);
+  // ドライバー = スタッフ登録で「ドライバー」にチェックが入っている人
+  const drivers = useMemo(() => deriveDrivers(staff), [staff]);
+  // 旧「ドライバー登録」のデータを、スタッフ登録へ一度だけ取り込む(IDはそのまま引き継ぐので、スケジュール等は保たれる)
+  const migratedRef = useRef(false);
+  useEffect(() => {
+    if (!staffSync.loaded || migratedRef.current) return;
+    if (staffSync.err) return; // 読み込み失敗時は何もしない(上書き事故防止)
+    migratedRef.current = true;
+    (async () => {
+      try {
+        const get = async (k) => { const r = await fetch(`/api/state?key=${k}`); if (!r.ok) throw new Error("get"); return (await r.json())?.value; };
+        const legacy = await get("drivers");
+        if (!Array.isArray(legacy) || legacy.length === 0) return;
+        const sv = await get("staff");
+        const base = Array.isArray(sv) ? sv : staff;
+        const merged = mergeDriversIntoStaff(base, legacy);
+        if (merged) {
+          const pr = await fetch("/api/state?key=staff", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: merged }) });
+          if (!pr.ok) return; // 保存できなかったら旧データは消さない(次回また取り込む)
+          setStaff(merged);
+        }
+        // 取り込み済みの旧データは空にして、削除したドライバーが復活しないようにする
+        await fetch("/api/state?key=drivers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: [] }) });
+      } catch (e) { migratedRef.current = false; }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staffSync.loaded]);
   const [viewRoles, setViewRoles, viewRolesSync] = usePersistedState("viewroles", INITIAL_VIEW_ROLES);
   const [courses, setCourses, coursesSync] = usePersistedState("courses", INITIAL_COURSES);
   const [options, setOptions, optionsSync] = usePersistedState("options", INITIAL_OPTIONS);
@@ -187,7 +214,7 @@ export default function KanriApp() {
   }, [optionsSync.loaded, options]);
   const [transportFees, setTransportFees, transportFeesSync] = usePersistedState("transportfees", INITIAL_TRANSPORT_FEES);
   const [expenses, setExpenses, expensesSync] = usePersistedState("expenses", INITIAL_EXPENSES);
-  const syncErrors = [castsSync, carsSync, customersSync, driversSync, reservationsSync, hotelsSync, officeSync, staffSync, viewRolesSync, coursesSync, optionsSync, transportFeesSync, expensesSync].map((s) => s.err).filter(Boolean);
+  const syncErrors = [castsSync, carsSync, customersSync, reservationsSync, hotelsSync, officeSync, staffSync, viewRolesSync, coursesSync, optionsSync, transportFeesSync, expensesSync].map((s) => s.err).filter(Boolean);
   const syncMsg = syncErrors[0] || "";
   const [menuOpen, setMenuOpen] = useState(false);
   const [ctiCustomer, setCtiCustomer] = useState(null);
@@ -299,7 +326,7 @@ export default function KanriApp() {
           {tab === "std" && <StdManagement casts={casts} />}
           {tab === "uketsuke" && <UketsukeTab casts={casts} courses={courses} options={options} drivers={drivers} transportFees={transportFees} myName={me?.name} />}
           {tab === "driverschedule" && <DriverScheduleTab drivers={drivers} />}
-          {tab === "settings" && <SettingsTab setCasts={setCasts} drivers={drivers} setDrivers={setDrivers} hotels={hotels} setHotels={setHotels} office={office} setOffice={setOffice} staff={staff} setStaff={setStaff} courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} transportFees={transportFees} setTransportFees={setTransportFees} setReservations={setReservations} syncMsg={syncMsg} viewRoles={viewRoles} setViewRoles={setViewRoles} isOwner={myViewRole === "owner"} myStaffId={staffId} />}
+          {tab === "settings" && <SettingsTab setCasts={setCasts} hotels={hotels} setHotels={setHotels} office={office} setOffice={setOffice} staff={staff} setStaff={setStaff} courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} transportFees={transportFees} setTransportFees={setTransportFees} setReservations={setReservations} syncMsg={syncMsg} viewRoles={viewRoles} setViewRoles={setViewRoles} isOwner={myViewRole === "owner"} myStaffId={staffId} />}
         </div>
       </div>
 

@@ -96,7 +96,7 @@ export const INITIAL_VIEW_ROLES = {
   owner: { label: "経営者", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "report", "accounting", "payout", "std", "driverschedule", "settings"] },
   operator: { label: "オペレーター", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "driverschedule"] },
   cast: { label: "キャスト", tabs: ["mypage"] },
-  driver: { label: "ドライバー", tabs: ["driverpage"] },
+  driver: { label: "ドライバーのみ(管理画面なし)", tabs: ["driverpage"] },
 };
 // 後方互換用のエイリアス(旧コードがVIEW_ROLESを直接参照している箇所向け)
 export const VIEW_ROLES = INITIAL_VIEW_ROLES;
@@ -104,6 +104,7 @@ export const VIEW_ROLES = INITIAL_VIEW_ROLES;
 export function staffAllowedTabs(staffMember) {
   if (!staffMember) return INITIAL_VIEW_ROLES.operator.tabs;
   if (staffMember.viewRole === "owner") return INITIAL_VIEW_ROLES.owner.tabs;
+  if (staffMember.viewRole === "driver") return INITIAL_VIEW_ROLES.driver.tabs;
   if (Array.isArray(staffMember.allowedTabs)) return staffMember.allowedTabs;
   return INITIAL_VIEW_ROLES.operator.tabs;
 }
@@ -964,6 +965,40 @@ export const INITIAL_CUSTOMERS = Array.from({ length: 60 }, (_, i) => {
   { id: "u4", numId: 4, name: "問題客", phones: ["090-9999-9999"], address: "福岡市博多区", email: "", visits: 2, firstVisit: "2026-05-01", lastVisit: "2026-05-11", totalSales: 36000, colorLevel: "ng", note: "出禁：キャストへの言動", history: [] },
 ]);
 
+// ============================================================
+// ドライバー = 「スタッフ登録」で ドライバー欄にチェックが入っている人
+// (事務とドライバーの兼務ができるよう、ドライバー専用の登録は無し)。
+// 配車・スケジュール・メッセージ・ポータル等は、これまで通り「drivers」の形で受け取れるよう、スタッフから作り出す。
+// 状態・エリア・時給は持たない(待機中・時給0扱いの既定値だけ補う)。
+// 旧ドライバーのIDを引き継いだ人は driverId を持ち、スケジュール・メッセージ・予約との紐付けを保つ。
+export function deriveDrivers(staff) {
+  return (Array.isArray(staff) ? staff : []).filter((s) => s && s.isDriver).map((s) => ({
+    status: "waiting", area: "", note: "", wage: 0, hours: 0, pos: { x: 50, y: 50 },
+    car: "", shift: "day",
+    ...s, id: s.driverId || s.id,
+  }));
+}
+// 旧「ドライバー登録」のデータをスタッフへ取り込む(変更が無ければ null)。
+//  ・すでに取り込み済み(同じIDがある)ものは何もしない
+//  ・ログインIDが同じスタッフがいれば、その人にドライバー情報を足して1人に統合(パスワードはスタッフ側を優先)
+//  ・それ以外は「ドライバーのみ(管理画面なし)」のスタッフとして追加
+export function mergeDriversIntoStaff(staff, legacy) {
+  const old = Array.isArray(legacy) ? legacy : [];
+  if (old.length === 0) return null;
+  const next = [...(Array.isArray(staff) ? staff : [])];
+  let changed = false;
+  old.forEach((d) => {
+    if (!d || !d.id) return;
+    if (next.some((s) => s.id === d.id || s.driverId === d.id)) return;
+    const extra = { isDriver: true, car: d.car || "", shift: d.shift || "day", ...(d.lastLoginAt ? { lastLoginAt: d.lastLoginAt } : {}) };
+    const i = d.loginId ? next.findIndex((s) => s.loginId && s.loginId === d.loginId) : -1;
+    if (i >= 0) next[i] = { ...next[i], ...extra, driverId: d.id };
+    else next.push({ id: d.id, name: d.name || "", viewRole: "driver", loginId: d.loginId || "", password: d.password || "", ...extra });
+    changed = true;
+  });
+  return changed ? next : null;
+}
+
 export const INITIAL_STAFF = [
   { id: "s1", name: "近藤", viewRole: "owner", loginId: "kondo", password: "pass1234" },
   { id: "s2", name: "白石", viewRole: "operator", loginId: "shiraishi", password: "pass1234" },
@@ -1361,7 +1396,7 @@ export function driverLocationLabel(d, jobs) {
   const queue = driverQueue(jobs, d.car);
   const enroute = queue.find((j) => j.jobStatus === "enroute");
   if (enroute) return `→ ${enroute.hotel}へ向かい中`;
-  if (d.status === "waiting") return `${d.area || "-"}で待機中`;
+  if (d.status === "waiting") return d.area ? `${d.area}で待機中` : "待機中";
   if (queue[0]) return `次: ${fmtHour(queue[0].time)} ${queue[0].hotel}`;
   return d.note || "";
 }

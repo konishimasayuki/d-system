@@ -250,6 +250,12 @@ export default function KanriApp() {
   const myViewRole = me?.viewRole || "operator";
   const allowed = staffAllowedTabs(me);
   const visibleGroups = TAB_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => allowed.includes(t.key)) })).filter((g) => g.tabs.length > 0);
+  // パスワード付き(🔒)のメニューはまとめて折りたたむ(開いているタブがその中にある時は自動で開く)
+  const isRestrictedTab = (key) => !!TAB_DEFS.find((t) => t.key === key)?.restricted;
+  const normalGroups = visibleGroups.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !isRestrictedTab(t.key)) })).filter((g) => g.tabs.length > 0);
+  const restrictedTabs = visibleGroups.flatMap((g) => g.tabs.filter((t) => isRestrictedTab(t.key)));
+  const [lockedOpen, setLockedOpen] = useState(false);
+  useEffect(() => { if (isRestrictedTab(tab)) setLockedOpen(true); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const currentLabel = ALL_TABS.find((t) => t.key === tab)?.label ?? "";
 
   const [restrictedTarget, setRestrictedTarget] = useState(null); // ロック解除待ちのタブキー
@@ -260,6 +266,15 @@ export default function KanriApp() {
     const def = tabDef(key);
     if (def?.restricted && !unlockedTabs.has(key)) { setRestrictedTarget(key); return; }
     setTab(key); setMenuOpen(false);
+  };
+  const renderTabItem = (t) => {
+                const locked = tabDef(t.key)?.restricted && !unlockedTabs.has(t.key);
+                return (
+                  <div key={t.key} onClick={() => requestTab(t.key)} style={{ padding: "9px 14px", borderRadius: 8, marginBottom: 3, cursor: "pointer", fontSize: 14, fontWeight: tab === t.key ? 700 : 400, color: tab === t.key ? "#FFFFFF" : COLORS.textMain, background: tab === t.key ? COLORS.accent : "transparent", transition: "background 0.15s", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>{locked ? "🔒 " : ""}{t.label}</span>
+                    {t.key === "messages" && officeUnread > 0 && <span style={{ fontSize: 10, fontWeight: 700, color: "#FFF", background: COLORS.red, borderRadius: 999, padding: "1px 7px", minWidth: 16, textAlign: "center" }}>{officeUnread}</span>}
+                  </div>
+                );
   };
   const unlockAndOpen = () => {
     if (!restrictedTarget) return;
@@ -297,20 +312,21 @@ export default function KanriApp() {
 
           <button onClick={logout} style={{ width: "100%", padding: "8px 0", borderRadius: 8, border: `1px solid ${COLORS.border}`, background: "transparent", color: COLORS.textSub, fontSize: 12.5, fontWeight: 700, cursor: "pointer", marginBottom: 14 }}>ログアウト</button>
 
-          {visibleGroups.map((g) => (
+          {normalGroups.map((g) => (
             <div key={g.group} style={{ marginBottom: 12 }}>
               <div style={{ fontSize: 11, color: COLORS.textSub, fontWeight: 700, padding: "0 6px 6px", letterSpacing: 1 }}>{g.group}</div>
-              {g.tabs.map((t) => {
-                const locked = tabDef(t.key)?.restricted && !unlockedTabs.has(t.key);
-                return (
-                  <div key={t.key} onClick={() => requestTab(t.key)} style={{ padding: "9px 14px", borderRadius: 8, marginBottom: 3, cursor: "pointer", fontSize: 14, fontWeight: tab === t.key ? 700 : 400, color: tab === t.key ? "#FFFFFF" : COLORS.textMain, background: tab === t.key ? COLORS.accent : "transparent", transition: "background 0.15s", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span>{locked ? "🔒 " : ""}{t.label}</span>
-                    {t.key === "messages" && officeUnread > 0 && <span style={{ fontSize: 10, fontWeight: 700, color: "#FFF", background: COLORS.red, borderRadius: 999, padding: "1px 7px", minWidth: 16, textAlign: "center" }}>{officeUnread}</span>}
-                  </div>
-                );
-              })}
+              {g.tabs.map(renderTabItem)}
             </div>
           ))}
+          {restrictedTabs.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <div onClick={() => setLockedOpen((v) => !v)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", fontSize: 11, color: COLORS.textSub, fontWeight: 700, padding: "6px 6px", letterSpacing: 1, borderTop: `1px solid ${COLORS.border}` }}>
+                <span>🔒 パスワード付き({restrictedTabs.length})</span>
+                <span style={{ fontSize: 10 }}>{lockedOpen ? "▲ 閉じる" : "▼ 開く"}</span>
+              </div>
+              {lockedOpen && <div style={{ marginTop: 4 }}>{restrictedTabs.map(renderTabItem)}</div>}
+            </div>
+          )}
         </div>
 
         <div className="main-content" style={{ flex: 1, padding: "28px 32px", minWidth: 0 }}>

@@ -55,7 +55,7 @@ export function MessageTab({ drivers, casts }) {
 
   // 対象者一覧(グループごと)
   const people = group === "staff"
-    ? drivers.map((d) => ({ id: d.id, name: d.name, sub: d.car || "-", threadId: staffThreadId(d.id), kind: "staff" }))
+    ? drivers.map((d) => ({ id: d.id, name: d.name, sub: d.car && d.car !== d.name ? d.car : (d.shift === "night" ? "夜" : "昼"), threadId: staffThreadId(d.id), kind: "staff" }))
     : casts.filter((c) => castShops(c).includes(group)).map((c) => ({ id: c.id, name: castFullName(c), sub: c.honmyo, threadId: castThreadId(c.id), kind: "cast" }));
 
   // 全スレッドを読み込み(グループ切替のたびに)

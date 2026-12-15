@@ -117,8 +117,7 @@ function KanriLoginScreen({ staff, onLogin }) {
   const submit = async () => {
     const match = id.trim() ? staff.find((s) => s.loginId === id.trim() && s.password === pw.trim()) : null;
     if (!match) { setErr("IDまたはパスワードが違います。"); return; }
-    if (match.viewRole === "cast") { setErr("キャストは管理システムにログインできません。キャストアプリをご利用ください。"); return; }
-    if (!hasWebAccess(match)) { setErr("管理システムの閲覧権限がありません。スタッフポータルをご利用ください。"); return; }
+    if (!hasWebAccess(match)) { setErr("オペレーターの権限がないため、Dシステムにはログインできません。ドライバーの方はドライバーポータルをご利用ください。"); return; }
     setErr("");
     await officeSignIn(id.trim(), pw.trim()).catch(() => null); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
     onLogin(match.id);
@@ -178,7 +177,7 @@ export default function KanriApp() {
   const [staff, setStaff, staffSync] = usePersistedState("staff", INITIAL_STAFF);
   // ドライバー = スタッフ登録で「ドライバー」にチェックが入っている人
   const drivers = useMemo(() => deriveDrivers(staff), [staff]);
-  // 権限を「経営者・スタッフ・キャスト」の3つに整理(旧「ドライバーのみ」→ スタッフ(管理画面の閲覧タブなし))
+  // 権限を「管理者・スタッフ」の2つに整理し、旧データの「オペレーター」チェックを付ける(一度だけ)
   useEffect(() => {
     if (!staffSync.loaded || staffSync.err) return;
     const n = normalizeStaffRoles(staff);
@@ -334,7 +333,7 @@ export default function KanriApp() {
           {tab === "std" && <StdManagement casts={casts} />}
           {tab === "uketsuke" && <UketsukeTab casts={casts} courses={courses} options={options} drivers={drivers} transportFees={transportFees} myName={me?.name} />}
           {tab === "driverschedule" && <DriverScheduleTab drivers={drivers} />}
-          {tab === "settings" && <SettingsTab setCasts={setCasts} hotels={hotels} setHotels={setHotels} office={office} setOffice={setOffice} staff={staff} setStaff={setStaff} courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} transportFees={transportFees} setTransportFees={setTransportFees} setReservations={setReservations} syncMsg={syncMsg} viewRoles={viewRoles} setViewRoles={setViewRoles} isOwner={myViewRole === "owner"} myStaffId={staffId} />}
+          {tab === "settings" && myViewRole === "owner" && <SettingsTab setCasts={setCasts} hotels={hotels} setHotels={setHotels} office={office} setOffice={setOffice} staff={staff} setStaff={setStaff} courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} transportFees={transportFees} setTransportFees={setTransportFees} setReservations={setReservations} syncMsg={syncMsg} viewRoles={viewRoles} setViewRoles={setViewRoles} isOwner={myViewRole === "owner"} myStaffId={staffId} />}
         </div>
       </div>
 

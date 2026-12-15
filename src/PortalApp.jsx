@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { loadGoogleMaps, HOTEL_COORDS, OFFICE_LATLNG } from "./mapsLoader.js";
-import { deriveDrivers, portalPeople, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
+import { driverLabel, deriveDrivers, portalPeople, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
 import { useDriverSchedule, getCell, mondayWeek, cellText } from "./tabs/StaffScheduleTab.jsx";
 import { usePing } from "./realtimePing.js";
 import { SHEETS, W, Th, computeShimeiCounts, METHOD_BG, NET_BG } from "./tabs/UketsukeTab.jsx";
@@ -708,7 +708,7 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
                 <div style={{ marginTop: 10, padding: "8px 10px", background: "#F4F6F9", borderRadius: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ fontSize: 12, color: SUB }}>{leg.kind === "send" ? "お迎え(送り)" : "お迎え(帰り)"}</span>
                   <span style={{ fontSize: 12, fontWeight: 700, color: INK }}>
-                    {leg.driver ? `${leg.driver.car}・${leg.driver.name}` : "未定"}
+                    {leg.driver ? driverLabel(leg.driver) : "未定"}
                     <span style={{ marginLeft: 6, fontWeight: 700, color: leg.status.color }}>{leg.status.label}</span>
                   </span>
                 </div>
@@ -789,7 +789,7 @@ function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, re
   const showToast = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
 
   const me = (people || drivers).find((d) => d.id === driverId);
-  const isOwner = me?.viewRole === "owner"; // 経営者: シフト・受付表を全員分/常に閲覧できる。スタッフ: 自分のシフトだけ
+  const isOwner = me?.viewRole === "owner"; // 管理者: シフト・受付表を全員分/常に閲覧できる。スタッフ: 自分のシフトだけ
   const myCar = me?.isDriver ? me.car : undefined;
   const todayStr = isoDate(new Date());
   const allJobs = myCar ? buildDispatchJobs(reservations, todayStr).filter((j) => j.driverCar === myCar) : [];
@@ -891,7 +891,7 @@ function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, re
       )}
 
       {tab === "shift" && (() => {
-        // 本部の「スタッフスケジュール」と同じ形式(月〜日・日メモ・メモ・色)。経営者は全員分、スタッフは自分の分だけ表示する
+        // 本部の「スタッフスケジュール」と同じ形式(月〜日・日メモ・メモ・色)。管理者は全員分、スタッフは自分の分だけ表示する
         const days = mondayWeek(weekOffset);
         const mondayStr = isoDate(days[0]);
         const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -1138,7 +1138,7 @@ export default function PortalApp() {
       const staffList = Array.isArray(staff) ? staff : [];
       const merged = mergeDriversIntoStaff(staffList, Array.isArray(legacyDrivers) ? legacyDrivers : []) || staffList;
       const drivers = deriveDrivers(merged);
-      const people = portalPeople(merged); // スタッフポータルにログインできる人(経営者・スタッフ。キャストは不可)
+      const people = portalPeople(merged); // ポータルにログインできる人(管理者・オペレーター・ドライバー)
       setData({
         casts: casts || [], drivers, people, hotels: hotels || [], office: office || null,
         reservations: reservations || [], loaded: true,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AreaHotel, COLORS, Card, DRIVER_STATUS, JOB_STATUS, SectionTitle,
+  driverLabel, AreaHotel, COLORS, Card, DRIVER_STATUS, JOB_STATUS, SectionTitle,
   buildDispatchJobs, driverQueue, driverLocationLabel, driverStatusLabel, driverStatusColor, applyJobAssignment, coordForHotelName,
   castFullName, fmtHour, isoDate,
 } from "../shared.jsx";
@@ -89,7 +89,7 @@ export function DriverMap({ drivers, hotels, office, jobs, pinJobs, onJobClick, 
       const st = DRIVER_STATUS[d.status] || { label: "-", color: "#7A8798" };
       const label = driverStatusLabel(d, jobs || []);
       const m = new maps.Marker({
-        position: d.latlng, map: mapRef.current, title: `${d.car} ${d.name}(${label})`,
+        position: d.latlng, map: mapRef.current, title: `${driverLabel(d)}(${label})`,
         icon: { url: driverPinSvg(d.car, label, st.color), anchor: new maps.Point(50, 53), scaledSize: new maps.Size(100, 58) },
         zIndex: 10,
       });
@@ -182,7 +182,7 @@ function AssignPopover({ job, drivers, jobs, onAssign, onClose }) {
           {drivers.map((d) => (
             <button key={d.id} onClick={() => onAssign(d.car)} style={{ display: "flex", flexDirection: "column", gap: 2, padding: "10px 12px", borderRadius: 8, border: `1px solid ${COLORS.border}`, background: "#FFF", cursor: "pointer", textAlign: "left" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: COLORS.textMain }}>{d.car} ・ {d.name}</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: COLORS.textMain }}>{driverLabel(d)}</span>
                 {(() => { const lbl = driverStatusLabel(d, jobs || []); const c = driverStatusColor(lbl); return <span style={{ fontSize: 11, fontWeight: 700, color: c, background: `${c}1F`, padding: "2px 8px", borderRadius: 999 }}>{lbl}</span>; })()}
               </div>
               <span style={{ fontSize: 11, color: COLORS.textSub }}>{driverLocationLabel(d, jobs || [])}</span>
@@ -203,7 +203,7 @@ function DriverInfoPopover({ driver, jobs, onClose }) {
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(15,23,35,0.4)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "#FFF", borderRadius: 14, width: "100%", maxWidth: 360, padding: 18, boxShadow: "0 12px 40px rgba(0,0,0,0.3)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain }}>{driver.car} ・ {driver.name}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain }}>{driverLabel(driver)}</div>
           {(() => { const lbl = driverStatusLabel(driver, jobs); const c = driverStatusColor(lbl); return <span style={{ fontSize: 11, fontWeight: 700, color: c, background: `${c}1F`, padding: "3px 9px", borderRadius: 999 }}>{lbl}</span>; })()}
         </div>
         <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>{driverLocationLabel(driver, jobs)}</div>
@@ -251,7 +251,7 @@ export function DispatchMap({ drivers, reservations, setReservations, casts, hot
       return;
     }
     const d = drivers.find((x) => x.car === driverCar);
-    const label = d ? `${d.car}・${d.name}` : driverCar;
+    const label = d ? driverLabel(d) : driverCar;
     const kindLabel = job.kind === "send" ? "送り" : "迎え";
     if (!window.confirm(`${label}さんへ${fmtHour(job.time)} ${job.hotel}の${kindLabel}を割り当てますか？`)) return;
     setReservations(applyJobAssignment(job.reservationId, job.kind, driverCar));
@@ -288,7 +288,7 @@ export function DispatchMap({ drivers, reservations, setReservations, casts, hot
                   <div style={{ fontSize: 12, color: COLORS.textMain, marginBottom: 6 }}>{castName(j.castId)} ・ {j.customer} ・ {j.hotel}{j.room ? ` ${j.room}` : ""}</div>
                   <select value={j.driverCar} onChange={(e) => assign(j, e.target.value)} style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: `1px solid ${COLORS.border}`, fontSize: 12 }}>
                     <option value="未定">未割当</option>
-                    {drivers.map((d) => <option key={d.id} value={d.car}>{d.car} ・ {d.name}（{driverLocationLabel(d, allJobs)}）</option>)}
+                    {drivers.map((d) => <option key={d.id} value={d.car}>{driverLabel(d)}（{driverLocationLabel(d, allJobs)}）</option>)}
                   </select>
                 </div>
               );
@@ -303,7 +303,7 @@ export function DispatchMap({ drivers, reservations, setReservations, casts, hot
                 <div key={d.id} style={{ padding: "10px 0", borderBottom: `1px solid ${COLORS.border}` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div style={{ color: COLORS.textMain, fontSize: 14, fontWeight: 600 }}>
-                      {d.car} ・ {d.name}
+                      {driverLabel(d)}
                       <span style={{ marginLeft: 8, fontSize: 11.5, fontWeight: 500, color: COLORS.textSub }}>{driverLocationLabel(d, allJobs)}</span>
                     </div>
                     {(() => { const lbl = driverStatusLabel(d, allJobs); const c = driverStatusColor(lbl); return <span style={{ fontSize: 11, fontWeight: 700, color: c, background: `${c}1F`, padding: "2px 8px", borderRadius: 999 }}>{lbl}</span>; })()}

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { loadGoogleMaps, HOTEL_COORDS, OFFICE_LATLNG } from "./mapsLoader.js";
-import { driverLabel, deriveDrivers, portalPeople, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
+import { driverLabel, deriveDrivers, scheduleMembers, shiftOf, portalPeople, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
 import { useDriverSchedule, getCell, mondayWeek, cellText } from "./tabs/StaffScheduleTab.jsx";
 import { usePing } from "./realtimePing.js";
 import { SHEETS, W, Th, computeShimeiCounts, METHOD_BG, NET_BG } from "./tabs/UketsukeTab.jsx";
@@ -779,7 +779,7 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
 // ドライバーポータル
 // ============================================================
 
-function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, reservations, driverId, updateReservations }) {
+function DriverApp({ theme, onLogout, casts, drivers, people, members, hotels, office, reservations, driverId, updateReservations }) {
   const [tab, setTab] = useState("jobs");
   const [filter, setFilter] = useState("すべて");
   const [toast, setToast] = useState("");
@@ -896,7 +896,7 @@ function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, re
         const mondayStr = isoDate(days[0]);
         const WD = ["日", "月", "火", "水", "木", "金", "土"];
         const heads = schedule?._head || {};
-        const rows = isOwner ? drivers : (me ? [me] : []);
+        const rows = isOwner ? (members || []) : (me && shiftOf(me) !== "none" ? [me] : []); // 昼夜担当が「ー」の人は表に出ない
         const COL = 78;
         const nav = { padding: "6px 12px", borderRadius: 8, border: `1px solid ${LINE}`, background: "#FFF", color: INK, fontWeight: 700, fontSize: 13, cursor: "pointer" };
         const memoOf = (id) => schedule?.[id]?.[`memo:${mondayStr}`]?.note || "";
@@ -915,7 +915,7 @@ function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, re
             {!scheduleLoaded ? (
               <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>読み込み中…</div>
             ) : rows.length === 0 ? (
-              <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>表示できるスケジュールがありません。</div>
+              <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>表示できるスケジュールがありません(昼夜の担当が「ー」の人は表に出ません)。</div>
             ) : (
               <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", borderRadius: 12, border: `1px solid ${LINE}`, background: "#FFF" }}>
                 <table style={{ borderCollapse: "separate", borderSpacing: 0, minWidth: (isOwner ? NAME_W + MEMO_W : 0) + COL * 7, width: "100%", tableLayout: "fixed" }}>
@@ -1124,7 +1124,7 @@ export default function PortalApp() {
   const [authed, setAuthed] = useState(initialLogin.authed);
   const [driverId, setDriverId] = useState(initialLogin.driverId);
   const [castId, setCastId] = useState(initialLogin.castId);
-  const [data, setData] = useState({ casts: [], drivers: [], people: [], hotels: [], office: null, reservations: [], loaded: false });
+  const [data, setData] = useState({ casts: [], drivers: [], people: [], members: [], hotels: [], office: null, reservations: [], loaded: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -1138,9 +1138,10 @@ export default function PortalApp() {
       const staffList = Array.isArray(staff) ? staff : [];
       const merged = mergeDriversIntoStaff(staffList, Array.isArray(legacyDrivers) ? legacyDrivers : []) || staffList;
       const drivers = deriveDrivers(merged);
+      const members = scheduleMembers(merged); // スケジュール表に出る人(昼・夜の担当がある人)
       const people = portalPeople(merged); // ポータルにログインできる人(管理者・オペレーター・ドライバー)
       setData({
-        casts: casts || [], drivers, people, hotels: hotels || [], office: office || null,
+        casts: casts || [], drivers, people, members, hotels: hotels || [], office: office || null,
         reservations: reservations || [], loaded: true,
       });
     })();
@@ -1195,5 +1196,5 @@ export default function PortalApp() {
 
   return app === "cast"
     ? <CastApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} reservations={data.reservations} castId={castId} updateReservations={updateReservations} />
-    : <DriverApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} people={data.people} hotels={data.hotels} office={data.office} reservations={data.reservations} driverId={driverId} updateReservations={updateReservations} />;
+    : <DriverApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} people={data.people} members={data.members} hotels={data.hotels} office={data.office} reservations={data.reservations} driverId={driverId} updateReservations={updateReservations} />;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   COLORS, GLOBAL_CSS, CUSTOMER_COLORS, VIEW_ROLES, INITIAL_VIEW_ROLES, TAB_DEFS, RESTRICTED_TAB_PASSWORD, staffAllowedTabs, migrateShimeiOptions, DAY_DATES, DEFAULT_OFFICE,
-  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_CUSTOMERS, deriveDrivers, mergeDriversIntoStaff, normalizeStaffRoles, hasWebAccess,
+  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_CUSTOMERS, deriveDrivers, scheduleMembers, mergeDriversIntoStaff, normalizeStaffRoles, hasWebAccess,
   INITIAL_HOTELS, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS, INITIAL_TRANSPORT_FEES, INITIAL_EXPENSES,
   usePersistedState, usePersistedReservations, PrimaryButton,
 } from "./shared.jsx";
@@ -177,6 +177,7 @@ export default function KanriApp() {
   const [staff, setStaff, staffSync] = usePersistedState("staff", INITIAL_STAFF);
   // ドライバー = スタッフ登録で「ドライバー」にチェックが入っている人
   const drivers = useMemo(() => deriveDrivers(staff), [staff]);
+  const scheduleList = useMemo(() => scheduleMembers(staff), [staff]); // スケジュール表に出す人(昼・夜の担当がある人)
   // 権限を「管理者・スタッフ」の2つに整理し、旧データの「オペレーター」チェックを付ける(一度だけ)
   useEffect(() => {
     if (!staffSync.loaded || staffSync.err) return;
@@ -348,7 +349,7 @@ export default function KanriApp() {
           {tab === "mypage" && <CastMyPage casts={casts} reservations={reservations} />}
           {tab === "std" && <StdManagement casts={casts} />}
           {tab === "uketsuke" && <UketsukeTab casts={casts} courses={courses} options={options} drivers={drivers} transportFees={transportFees} myName={me?.name} />}
-          {tab === "driverschedule" && <DriverScheduleTab drivers={drivers} />}
+          {tab === "driverschedule" && <DriverScheduleTab drivers={scheduleList} />}
           {tab === "settings" && myViewRole === "owner" && <SettingsTab setCasts={setCasts} hotels={hotels} setHotels={setHotels} office={office} setOffice={setOffice} staff={staff} setStaff={setStaff} courses={courses} setCourses={setCourses} options={options} setOptions={setOptions} transportFees={transportFees} setTransportFees={setTransportFees} setReservations={setReservations} syncMsg={syncMsg} viewRoles={viewRoles} setViewRoles={setViewRoles} isOwner={myViewRole === "owner"} myStaffId={staffId} />}
         </div>
       </div>

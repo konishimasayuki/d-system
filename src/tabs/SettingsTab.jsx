@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { hasWebAccess, AREAS, COLORS, Card, DRIVER_STATUS, DRIVER_SHIFT, SHOP_OPTIONS, CAST_CLASS_OPTIONS, REWARD_RANK_OPTIONS, INITIAL_VIEW_ROLES, TAB_DEFS, PrimaryButton, SectionTitle, SelectField, TextField, Yen, parseCSV, csvEscape, readCSVFile, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS } from "../shared.jsx";
+import { hasWebAccess, SHIFT_OPTIONS, shiftOf, AREAS, COLORS, Card, DRIVER_STATUS, DRIVER_SHIFT, SHOP_OPTIONS, CAST_CLASS_OPTIONS, REWARD_RANK_OPTIONS, INITIAL_VIEW_ROLES, TAB_DEFS, PrimaryButton, SectionTitle, SelectField, TextField, Yen, parseCSV, csvEscape, readCSVFile, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS } from "../shared.jsx";
 import { geocodeAddress } from "../mapsLoader.js";
 
 // ============================================================
@@ -24,9 +24,9 @@ function withOperator(s, on) {
 function ShiftButtons({ value, onChange }) {
   return (
     <div style={{ marginBottom: 14 }}>
-      <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 6, fontWeight: 600 }}>昼夜担当</div>
+      <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 6, fontWeight: 600 }}>昼夜担当 <span style={{ fontWeight: 400 }}>(「ー」=担当なし。スケジュール表に出ません)</span></div>
       <div style={{ display: "flex", gap: 8 }}>
-        {Object.entries(DRIVER_SHIFT).map(([key, label]) => (
+        {Object.entries(SHIFT_OPTIONS).map(([key, label]) => (
           <button key={key} type="button" onClick={() => onChange(key)} style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: `2px solid ${value === key ? COLORS.accent : COLORS.border}`, background: value === key ? COLORS.accentBg : "#FFF", color: value === key ? COLORS.accentDark : COLORS.textSub, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
             {value === key ? "✓ " : ""}{label}
           </button>
@@ -58,7 +58,7 @@ function RoleChecks({ isOperator, isDriver, onOperator, onDriver, operatorLocked
 }
 
 function StaffEditModal({ person, isSelf, onClose, onSave, loginIdTaken }) {
-  const [f, setF] = useState({ name: person.name || "", viewRole: person.viewRole || "operator", isOperator: hasWebAccess(person), isDriver: !!person.isDriver, shift: person.shift || "day", loginId: person.loginId || "", password: person.password || "" });
+  const [f, setF] = useState({ name: person.name || "", viewRole: person.viewRole || "operator", isOperator: hasWebAccess(person), isDriver: !!person.isDriver, shift: shiftOf(person), loginId: person.loginId || "", password: person.password || "" });
   const [err, setErr] = useState("");
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const save = () => {
@@ -80,7 +80,7 @@ function StaffEditModal({ person, isSelf, onClose, onSave, loginIdTaken }) {
           <SelectField label="権限" value={f.viewRole} onChange={(v) => set("viewRole", v)} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
         )}
         <RoleChecks isOperator={f.isOperator} isDriver={f.isDriver} operatorLocked={f.viewRole === "owner"} onOperator={(v) => set("isOperator", v)} onDriver={(v) => set("isDriver", v)} />
-        {f.isDriver && <ShiftButtons value={f.shift} onChange={(v) => set("shift", v)} />}
+        <ShiftButtons value={f.shift} onChange={(v) => set("shift", v)} />
         <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(Dシステム・ポータル共通)</div>
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}><TextField label="ログインID" value={f.loginId} onChange={(v) => set("loginId", v)} /></div>
@@ -143,7 +143,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
 
   // CSV(差分はログインIDで判定：同IDは上書き・新規IDは追加・CSVに無い既存は保持)
   const exportCSV = () => {
-    const body = staff.map((s) => [s.name, s.loginId || "", s.password || "", ROLE_CSV_LABEL[s.viewRole || "operator"] || "", hasWebAccess(s) ? "○" : "", s.isDriver ? "○" : "", DRIVER_SHIFT[s.shift || "day"]].map(csvEscape).join(",")).join("\n");
+    const body = staff.map((s) => [s.name, s.loginId || "", s.password || "", ROLE_CSV_LABEL[s.viewRole || "operator"] || "", hasWebAccess(s) ? "○" : "", s.isDriver ? "○" : "", SHIFT_OPTIONS[shiftOf(s)]].map(csvEscape).join(",")).join("\n");
     const blob = new Blob(["﻿" + STAFF_CSV_HEADER + "\n" + body], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "staff.csv"; a.click();
   };
@@ -154,14 +154,14 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
     const rowsRaw = parseCSV(text);
     let start = 0;
     if (rowsRaw[0] && (rowsRaw[0][0] || "").trim().toLowerCase() === "name") start = 1;
-    const shiftMap = { 昼: "day", 夜: "night", day: "day", night: "night" };
+    const shiftMap = { 昼: "day", 夜: "night", day: "day", night: "night", ー: "none", "-": "none", "－": "none", "―": "none", なし: "none", none: "none" };
     const incoming = rowsRaw.slice(start).map((r) => {
       const roleRaw = (r[3] || "").trim();
       return {
         name: (r[0] || "").trim(), loginId: (r[1] || "").trim(), password: (r[2] || "").trim(),
         role: ROLE_FROM_CSV[roleRaw] || ROLE_FROM_CSV[roleRaw.toLowerCase()] || "",
         operator: r.length > 4 ? isMark(r[4]) : null, // null=列なし
-        driver: isMark(r[5]), shift: shiftMap[(r[6] || "").trim()] || "day",
+        driver: isMark(r[5]), shift: shiftMap[(r[6] || "").trim().toLowerCase()] || null, // null=空欄(既存は変更しない・新規は「ー」)
       };
     }).filter((r) => r.name && r.loginId);
     if (incoming.length === 0) { setCsvMsg(`取り込める行がありませんでした。1行目はヘッダー(${STAFF_CSV_HEADER})にしてください。`); setCsvBusy(false); e.target.value = ""; return; }
@@ -172,7 +172,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
       if (ex) {
         const keepRole = ex.id === myStaffId || !inc.role; // 自分の権限は変えない
         const role = keepRole ? (ex.viewRole || "operator") : inc.role;
-        let row = { ...ex, name: inc.name, password: inc.password || ex.password, viewRole: role, isDriver: inc.driver, shift: inc.shift };
+        let row = { ...ex, name: inc.name, password: inc.password || ex.password, viewRole: role, isDriver: inc.driver, shift: inc.shift || ex.shift || "none" };
         if (role === "owner") row = withOperator(row, true);
         else if (inc.operator !== null) row = withOperator(row, inc.operator);
         byLogin.set(inc.loginId, row);
@@ -180,7 +180,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
       } else {
         const role = inc.role || "operator";
         const op = role === "owner" ? true : (inc.operator !== null ? inc.operator : !inc.driver); // 列が無ければ、ドライバーの人はポータルのみ
-        byLogin.set(inc.loginId, withOperator({ id: `s${Date.now()}${i}`, name: inc.name, loginId: inc.loginId, password: inc.password || "pass1234", viewRole: role, isDriver: inc.driver, shift: inc.shift }, op));
+        byLogin.set(inc.loginId, withOperator({ id: `s${Date.now()}${i}`, name: inc.name, loginId: inc.loginId, password: inc.password || "pass1234", viewRole: role, isDriver: inc.driver, shift: inc.shift || "none" }, op));
         added++;
       }
     });
@@ -208,7 +208,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
         </div>
         {!isOwner && <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 8 }}>※スタッフの追加・削除・編集は管理者のみ行えます。</div>}
         {csvMsg && <div style={{ marginBottom: 10, fontSize: 12, color: COLORS.accent, background: "#EDF3FA", padding: "8px 12px", borderRadius: 8 }}>{csvMsg}</div>}
-        {isOwner && <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{STAFF_CSV_HEADER}(roleは「管理者」「スタッフ」、operator・driverは該当すれば「○」、shiftは「昼」「夜」) ／ 差分は<strong>ログインID</strong>で判定</div>}
+        {isOwner && <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{STAFF_CSV_HEADER}(roleは「管理者」「スタッフ」、operator・driverは該当すれば「○」、shiftは「昼」「夜」「ー」) ／ 差分は<strong>ログインID</strong>で判定</div>}
         <div className="table-scroll" style={{ maxHeight: 420, overflowY: "auto", border: `1px solid ${COLORS.border}`, borderRadius: 10 }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 860 }}>
             <thead><tr style={{ background: "#EDF3FA" }}>{["", "氏名", "権限", "オペレーター", "ドライバー", "昼夜担当", "ログインID", "最終ログイン", ""].map((h, i) => <th key={i} style={{ textAlign: i === 3 || i === 4 ? "center" : "left", padding: "8px 10px", fontSize: 11, color: COLORS.textSub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#EDF3FA" }}>{h}</th>)}</tr></thead>
@@ -232,11 +232,9 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
                     <input type="checkbox" checked={!!s.isDriver} disabled={!isOwner} onChange={(e) => patchStaff(s.id, (x) => ({ ...x, isDriver: e.target.checked }))} style={{ width: 17, height: 17, cursor: isOwner ? "pointer" : "default" }} />
                   </td>
                   <td style={{ padding: "6px 10px" }}>
-                    {s.isDriver ? (
-                      <select value={s.shift || "day"} disabled={!isOwner} onChange={(e) => patchStaff(s.id, (x) => ({ ...x, shift: e.target.value }))} style={{ padding: "4px 8px", borderRadius: 6, border: `1px solid ${COLORS.border}`, fontSize: 12, fontWeight: 700, color: (s.shift || "day") === "night" ? "#5C6BC0" : "#E08A1E", background: "#FFF", cursor: isOwner ? "pointer" : "default" }}>
-                        {Object.entries(DRIVER_SHIFT).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-                      </select>
-                    ) : <span style={{ color: COLORS.textSub, fontSize: 12 }}>-</span>}
+                    <select value={shiftOf(s)} disabled={!isOwner} onChange={(e) => patchStaff(s.id, (x) => ({ ...x, shift: e.target.value }))} style={{ padding: "4px 8px", borderRadius: 6, border: `1px solid ${COLORS.border}`, fontSize: 12, fontWeight: 700, color: shiftOf(s) === "night" ? "#5C6BC0" : shiftOf(s) === "day" ? "#E08A1E" : COLORS.textSub, background: "#FFF", cursor: isOwner ? "pointer" : "default" }}>
+                      {Object.entries(SHIFT_OPTIONS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                    </select>
                   </td>
                   <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textSub, fontFamily: "'JetBrains Mono', monospace" }}>{s.loginId || "-"}</td>
                   <td style={{ padding: "8px 10px", fontSize: 11.5, color: COLORS.textSub, whiteSpace: "nowrap" }}>{s.isDriver ? fmtLastLogin(s.lastLoginAt) : "-"}</td>
@@ -257,7 +255,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
           <TextField label="氏名" value={name} onChange={setName} placeholder="例: 田中" />
           <SelectField label="権限" value={viewRole} onChange={setViewRoleField} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
           <RoleChecks isOperator={isOperator} isDriver={isDriver} operatorLocked={viewRole === "owner"} onOperator={setIsOperator} onDriver={(v) => { setIsDriver(v); if (v) setIsOperator(false); }} />
-          {isDriver && <ShiftButtons value={shift} onChange={setShift} />}
+          <ShiftButtons value={shift} onChange={setShift} />
           <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(Dシステム・ポータル共通)</div>
           <div style={{ display: "flex", gap: 10 }}>
             <div style={{ flex: 1 }}><TextField label="ログインID" value={loginId} onChange={setLoginId} placeholder="例: tanaka" /></div>

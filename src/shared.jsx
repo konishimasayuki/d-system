@@ -891,6 +891,13 @@ const DRIVER_AREAS = ["中央区", "東区", "博多区", "南区", "中央区",
 export const TAIKI_OPTIONS = ["", "2階車", "駅南", "220", "1階", "自宅", "住吉", "車"];
 // ドライバーの昼夜区分
 export const DRIVER_SHIFT = { day: "昼", night: "夜" };
+// 昼夜担当(オペレーター・ドライバー共通)。「ー」=担当なし(スケジュール表などに出さない。社長・開発者など)
+export const SHIFT_OPTIONS = { day: "昼", night: "夜", none: "ー" };
+export function shiftOf(s) { return s && (s.shift === "day" || s.shift === "night") ? s.shift : "none"; }
+// スケジュール表に出す人(昼か夜の担当がある人。ドライバー/オペレーター問わず)。IDは旧ドライバーIDを引き継ぐ
+export function scheduleMembers(staff) {
+  return (Array.isArray(staff) ? staff : []).filter((s) => s && shiftOf(s) !== "none").map((s) => ({ ...s, id: s.driverId || s.id }));
+}
 
 export function generateDrivers() {
   return DRIVER_NAME_POOL.map((name, i) => {

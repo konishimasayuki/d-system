@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   COLORS, GLOBAL_CSS, CUSTOMER_COLORS, VIEW_ROLES, INITIAL_VIEW_ROLES, TAB_DEFS, RESTRICTED_TAB_PASSWORD, staffAllowedTabs, migrateShimeiOptions, DAY_DATES, DEFAULT_OFFICE,
-  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_CUSTOMERS, deriveDrivers, mergeDriversIntoStaff,
+  INITIAL_CASTS, INITIAL_RESERVATIONS, INITIAL_CUSTOMERS, deriveDrivers, mergeDriversIntoStaff, normalizeStaffRoles, hasWebAccess,
   INITIAL_HOTELS, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS, INITIAL_TRANSPORT_FEES, INITIAL_EXPENSES,
   usePersistedState, usePersistedReservations, PrimaryButton,
 } from "./shared.jsx";
@@ -117,7 +117,8 @@ function KanriLoginScreen({ staff, onLogin }) {
   const submit = async () => {
     const match = id.trim() ? staff.find((s) => s.loginId === id.trim() && s.password === pw.trim()) : null;
     if (!match) { setErr("IDまたはパスワードが違います。"); return; }
-    if (match.viewRole === "driver") { setErr("この権限(ドライバーのみ)では管理システムにログインできません。ドライバーアプリをご利用ください。"); return; }
+    if (match.viewRole === "cast") { setErr("キャストは管理システムにログインできません。キャストアプリをご利用ください。"); return; }
+    if (!hasWebAccess(match)) { setErr("管理システムの閲覧権限がありません。スタッフポータルをご利用ください。"); return; }
     setErr("");
     await officeSignIn(id.trim(), pw.trim()).catch(() => null); // 受付表・メッセージのリアルタイム共有用のログインも同時に行う(失敗しても入れる)
     onLogin(match.id);
@@ -177,6 +178,13 @@ export default function KanriApp() {
   const [staff, setStaff, staffSync] = usePersistedState("staff", INITIAL_STAFF);
   // ドライバー = スタッフ登録で「ドライバー」にチェックが入っている人
   const drivers = useMemo(() => deriveDrivers(staff), [staff]);
+  // 権限を「経営者・スタッフ・キャスト」の3つに整理(旧「ドライバーのみ」→ スタッフ(管理画面の閲覧タブなし))
+  useEffect(() => {
+    if (!staffSync.loaded || staffSync.err) return;
+    const n = normalizeStaffRoles(staff);
+    if (n) setStaff(n);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staffSync.loaded, staff]);
   // 旧「ドライバー登録」のデータを、スタッフ登録へ一度だけ取り込む(IDはそのまま引き継ぐので、スケジュール等は保たれる)
   const migratedRef = useRef(false);
   useEffect(() => {

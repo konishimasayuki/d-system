@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
-import { AREAS, COLORS, Card, DRIVER_STATUS, DRIVER_SHIFT, SHOP_OPTIONS, CAST_CLASS_OPTIONS, REWARD_RANK_OPTIONS, INITIAL_VIEW_ROLES, TAB_DEFS, PrimaryButton, SectionTitle, SelectField, TextField, Yen, parseCSV, csvEscape, readCSVFile, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS } from "../shared.jsx";
+import { hasWebAccess, AREAS, COLORS, Card, DRIVER_STATUS, DRIVER_SHIFT, SHOP_OPTIONS, CAST_CLASS_OPTIONS, REWARD_RANK_OPTIONS, INITIAL_VIEW_ROLES, TAB_DEFS, PrimaryButton, SectionTitle, SelectField, TextField, Yen, parseCSV, csvEscape, readCSVFile, INITIAL_STAFF, INITIAL_COURSES, INITIAL_OPTIONS } from "../shared.jsx";
 import { geocodeAddress } from "../mapsLoader.js";
 
 // ============================================================
 // スタッフ登録(ドライバーもここで管理する)
 //  ・「ドライバー」欄にチェックが入っている人がドライバー(事務との兼務もOK)
-//  ・権限グループ: 経営者 / オペレーター(管理画面あり) / ドライバーのみ(管理画面には入れない)
-const ROLE_KEYS = ["owner", "operator", "driver"];
-const ROLE_CSV_LABEL = { owner: "経営者", operator: "オペレーター", driver: "ドライバーのみ" };
-const ROLE_FROM_CSV = { 経営者: "owner", オーナー: "owner", owner: "owner", オペレーター: "operator", operator: "operator", ドライバーのみ: "driver", ドライバー: "driver", driver: "driver" };
-const STAFF_CSV_HEADER = "name,loginId,password,role,driver,car,shift";
+//  ・権限は3つ: 経営者(ポータルで全員のシフトが見える) / スタッフ(ポータルで自分のシフトだけ) / キャスト(キャストアプリのみ。管理システム・スタッフポータルには入れない)
+//  ・管理システム(PC画面)を使うかどうかは「管理システムも使う」で切り替える(オフ=管理画面の閲覧タブなし。ポータルだけ使う人向け)
+const ROLE_KEYS = ["owner", "operator", "cast"];
+const ROLE_CSV_LABEL = { owner: "経営者", operator: "スタッフ", cast: "キャスト" };
+const ROLE_FROM_CSV = { 経営者: "owner", オーナー: "owner", owner: "owner", スタッフ: "operator", オペレーター: "operator", operator: "operator", キャスト: "cast", cast: "cast" };
+const STAFF_CSV_HEADER = "name,loginId,password,role,driver,car,shift,web";
 const isMark = (v) => ["○", "〇", "◯", "1", "true", "yes", "y", "はい", "ドライバー"].includes(String(v || "").trim().toLowerCase());
 const roleName = (k) => INITIAL_VIEW_ROLES[k || "operator"]?.label || "-";
 const ROLE_OPTION_LABELS = Object.fromEntries(ROLE_KEYS.map((k) => [k, roleName(k)]));
@@ -37,15 +38,31 @@ function DriverCheck({ checked, onChange }) {
   );
 }
 
+function WebCheck({ checked, onChange }) {
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 14px", fontSize: 13.5, fontWeight: 700, color: COLORS.textMain, cursor: "pointer" }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ width: 18, height: 18, cursor: "pointer" }} />
+      管理システム(PC画面)も使う
+    </label>
+  );
+}
+
 function StaffEditModal({ person, isSelf, onClose, onSave, loginIdTaken }) {
-  const [f, setF] = useState({ name: person.name || "", viewRole: person.viewRole || "operator", isDriver: !!person.isDriver, car: person.car || "", shift: person.shift || "day", loginId: person.loginId || "", password: person.password || "" });
+  const [f, setF] = useState({ name: person.name || "", viewRole: person.viewRole || "operator", isDriver: !!person.isDriver, car: person.car || "", shift: person.shift || "day", loginId: person.loginId || "", password: person.password || "", web: hasWebAccess(person) });
   const [err, setErr] = useState("");
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const save = () => {
     if (!f.name.trim()) { setErr("氏名を入力してください"); return; }
     if (!f.loginId.trim() || !f.password.trim()) { setErr("ログインID・パスワードを入力してください"); return; }
     if (loginIdTaken(f.loginId.trim(), person.id)) { setErr("このログインIDは他の人がすでに使っています"); return; }
-    onSave({ ...person, name: f.name.trim(), viewRole: f.viewRole, isDriver: f.isDriver, car: f.car.trim(), shift: f.shift, loginId: f.loginId.trim(), password: f.password.trim() });
+    const isCast = f.viewRole === "cast";
+    const out = { ...person, name: f.name.trim(), viewRole: f.viewRole, isDriver: isCast ? false : f.isDriver, car: f.car.trim(), shift: f.shift, loginId: f.loginId.trim(), password: f.password.trim() };
+    // 管理システムの利用: オン=閲覧タブを標準のスタッフ設定に(すでに設定済みなら維持)、オフ=閲覧タブなし
+    if (f.viewRole === "operator") {
+      if (f.web && !hasWebAccess(person)) out.allowedTabs = [...INITIAL_VIEW_ROLES.operator.tabs];
+      if (!f.web) out.allowedTabs = [];
+    }
+    onSave(out);
     onClose();
   };
   return (
@@ -58,14 +75,21 @@ function StaffEditModal({ person, isSelf, onClose, onSave, loginIdTaken }) {
         ) : (
           <SelectField label="権限グループ" value={f.viewRole} onChange={(v) => set("viewRole", v)} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
         )}
-        <DriverCheck checked={f.isDriver} onChange={(v) => set("isDriver", v)} />
-        {f.isDriver && (
+        {f.viewRole === "cast" ? (
+          <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>キャストはキャストアプリのみログインできます(管理システム・スタッフポータルには入れません)。</div>
+        ) : (
           <>
-            <ShiftButtons value={f.shift} onChange={(v) => set("shift", v)} />
-            <TextField label="車両番号(空欄可)" value={f.car} onChange={(v) => set("car", v)} placeholder="例: 5号車" />
+            <DriverCheck checked={f.isDriver} onChange={(v) => set("isDriver", v)} />
+            {f.isDriver && (
+              <>
+                <ShiftButtons value={f.shift} onChange={(v) => set("shift", v)} />
+                <TextField label="車両番号(空欄可)" value={f.car} onChange={(v) => set("car", v)} placeholder="例: 5号車" />
+              </>
+            )}
+            {f.viewRole === "operator" && <WebCheck checked={f.web} onChange={(v) => set("web", v)} />}
           </>
         )}
-        <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・ドライバーアプリ共通)</div>
+        <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・スタッフポータル共通)</div>
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}><TextField label="ログインID" value={f.loginId} onChange={(v) => set("loginId", v)} /></div>
           <div style={{ flex: 1 }}><TextField label="パスワード" value={f.password} onChange={(v) => set("password", v)} type="password" /></div>
@@ -84,6 +108,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
   const [name, setName] = useState("");
   const [viewRole, setViewRoleField] = useState("operator");
   const [isDriver, setIsDriver] = useState(false); const [shift, setShift] = useState("day"); const [car, setCar] = useState("");
+  const [web, setWeb] = useState(true);
   const [loginId, setLoginId] = useState(""); const [password, setPassword] = useState("");
   const [msg, setMsg] = useState(""); const [msgErr, setMsgErr] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
@@ -97,9 +122,12 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
     if (!name.trim()) { flash("氏名を入力してください", true); return; }
     if (!loginId.trim() || !password.trim()) { flash("ログインID・パスワードを入力してください(管理システム・ドライバーアプリのログインに使用します)", true); return; }
     if (loginIdTaken(loginId.trim())) { flash("このログインIDはすでに使われています", true); return; }
-    setStaff((prev) => [...prev, { id: `s${Date.now()}`, name: name.trim(), viewRole, isDriver, car: car.trim(), shift, loginId: loginId.trim(), password: password.trim() }]);
+    const isCast = viewRole === "cast";
+    const person = { id: `s${Date.now()}`, name: name.trim(), viewRole, isDriver: isCast ? false : isDriver, car: car.trim(), shift, loginId: loginId.trim(), password: password.trim() };
+    if (viewRole === "operator" && !web) person.allowedTabs = []; // 管理システムは使わない(ポータルだけ)
+    setStaff((prev) => [...prev, person]);
     flash(`${name.trim()}を登録しました`);
-    setName(""); setLoginId(""); setPassword(""); setIsDriver(false); setCar(""); setShift("day"); setViewRoleField("operator");
+    setName(""); setLoginId(""); setPassword(""); setIsDriver(false); setCar(""); setShift("day"); setViewRoleField("operator"); setWeb(true);
   };
   const remove = (id) => {
     if (!isOwner) { flash("スタッフの削除は経営者のみ行えます。", true); return; }
@@ -128,7 +156,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
 
   // CSV(差分はログインIDで判定：同IDは上書き・新規IDは追加・CSVに無い既存は保持)
   const exportCSV = () => {
-    const body = staff.map((s) => [s.name, s.loginId || "", s.password || "", ROLE_CSV_LABEL[s.viewRole || "operator"] || "", s.isDriver ? "○" : "", s.car || "", DRIVER_SHIFT[s.shift || "day"]].map(csvEscape).join(",")).join("\n");
+    const body = staff.map((s) => [s.name, s.loginId || "", s.password || "", ROLE_CSV_LABEL[s.viewRole || "operator"] || "", s.isDriver ? "○" : "", s.car || "", DRIVER_SHIFT[s.shift || "day"], hasWebAccess(s) ? "○" : ""].map(csvEscape).join(",")).join("\n");
     const blob = new Blob(["﻿" + STAFF_CSV_HEADER + "\n" + body], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "staff.csv"; a.click();
   };
@@ -146,6 +174,7 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
         name: (r[0] || "").trim(), loginId: (r[1] || "").trim(), password: (r[2] || "").trim(),
         role: ROLE_FROM_CSV[roleRaw] || ROLE_FROM_CSV[roleRaw.toLowerCase()] || "",
         driver: isMark(r[4]), car: (r[5] || "").trim(), shift: shiftMap[(r[6] || "").trim()] || "day",
+        web: r.length > 7 && (r[7] || "").trim() !== "" ? isMark(r[7]) : (r.length > 7 ? false : null), // null=列なし(変更しない/新規は自動)
       };
     }).filter((r) => r.name && r.loginId);
     if (incoming.length === 0) { setCsvMsg(`取り込める行がありませんでした。1行目はヘッダー(${STAFF_CSV_HEADER})にしてください。`); setCsvBusy(false); e.target.value = ""; return; }
@@ -155,10 +184,20 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
       const ex = byLogin.get(inc.loginId);
       if (ex) {
         const keepRole = ex.id === myStaffId || !inc.role; // 自分の権限は変えない
-        byLogin.set(inc.loginId, { ...ex, name: inc.name, password: inc.password || ex.password, viewRole: keepRole ? (ex.viewRole || "operator") : inc.role, isDriver: inc.driver, car: inc.car, shift: inc.shift });
+        const role = keepRole ? (ex.viewRole || "operator") : inc.role;
+        const row = { ...ex, name: inc.name, password: inc.password || ex.password, viewRole: role, isDriver: role === "cast" ? false : inc.driver, car: inc.car, shift: inc.shift };
+        if (role === "operator" && inc.web !== null) {
+          if (inc.web && !hasWebAccess(ex)) row.allowedTabs = [...INITIAL_VIEW_ROLES.operator.tabs];
+          if (!inc.web) row.allowedTabs = [];
+        }
+        byLogin.set(inc.loginId, row);
         updated++;
       } else {
-        byLogin.set(inc.loginId, { id: `s${Date.now()}${i}`, name: inc.name, loginId: inc.loginId, password: inc.password || "pass1234", viewRole: inc.role || (inc.driver ? "driver" : "operator"), isDriver: inc.driver, car: inc.car, shift: inc.shift });
+        const role = inc.role || "operator";
+        const row = { id: `s${Date.now()}${i}`, name: inc.name, loginId: inc.loginId, password: inc.password || "pass1234", viewRole: role, isDriver: role === "cast" ? false : inc.driver, car: inc.car, shift: inc.shift };
+        const web = inc.web !== null ? inc.web : !inc.driver; // 列が無ければ、ドライバーの人は管理システムなし・それ以外はあり
+        if (role === "operator" && !web) row.allowedTabs = [];
+        byLogin.set(inc.loginId, row);
         added++;
       }
     });
@@ -186,10 +225,10 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
         </div>
         {!isOwner && <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 8 }}>※スタッフの追加・削除・編集は経営者のみ行えます。</div>}
         {csvMsg && <div style={{ marginBottom: 10, fontSize: 12, color: COLORS.accent, background: "#EDF3FA", padding: "8px 12px", borderRadius: 8 }}>{csvMsg}</div>}
-        {isOwner && <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{STAFF_CSV_HEADER}(roleは「経営者」「オペレーター」「ドライバーのみ」、driverはドライバーなら「○」、shiftは「昼」「夜」) ／ 差分は<strong>ログインID</strong>で判定</div>}
+        {isOwner && <div style={{ fontSize: 11, color: COLORS.textSub, marginBottom: 10 }}>CSV列：{STAFF_CSV_HEADER}(roleは「経営者」「スタッフ」「キャスト」、driverはドライバーなら「○」、shiftは「昼」「夜」、webは管理システムを使うなら「○」) ／ 差分は<strong>ログインID</strong>で判定</div>}
         <div className="table-scroll" style={{ maxHeight: 420, overflowY: "auto", border: `1px solid ${COLORS.border}`, borderRadius: 10 }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 820 }}>
-            <thead><tr style={{ background: "#EDF3FA" }}>{["", "氏名", "権限", "ドライバー", "昼夜", "車両", "ログインID", "最終ログイン", ""].map((h, i) => <th key={i} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: COLORS.textSub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#EDF3FA" }}>{h}</th>)}</tr></thead>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+            <thead><tr style={{ background: "#EDF3FA" }}>{["", "氏名", "権限", "ドライバー", "昼夜", "車両", "管理画面", "ログインID", "最終ログイン", ""].map((h, i) => <th key={i} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: COLORS.textSub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#EDF3FA" }}>{h}</th>)}</tr></thead>
             <tbody>
               {staff.map((s, idx) => (
                 <tr key={s.id} style={{ borderTop: `1px solid ${COLORS.border}` }}>
@@ -202,12 +241,13 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
                     )}
                   </td>
                   <td style={{ padding: "8px 10px", fontSize: 13, color: COLORS.textMain, whiteSpace: "nowrap", fontWeight: 600 }}>{s.name}{s.id === myStaffId ? <span style={{ fontWeight: 400, color: COLORS.textSub }}>(自分)</span> : ""}</td>
-                  <td style={{ padding: "8px 10px", fontSize: 11.5, whiteSpace: "nowrap", fontWeight: 700, color: s.viewRole === "owner" ? COLORS.accent : s.viewRole === "driver" ? COLORS.textSub : COLORS.textMain }}>{roleName(s.viewRole)}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 11.5, whiteSpace: "nowrap", fontWeight: 700, color: s.viewRole === "owner" ? COLORS.accent : COLORS.textMain }}>{roleName(s.viewRole)}</td>
                   <td style={{ padding: "8px 10px", textAlign: "center" }}>
-                    <input type="checkbox" checked={!!s.isDriver} disabled={!isOwner} onChange={() => toggleDriver(s.id)} style={{ width: 17, height: 17, cursor: isOwner ? "pointer" : "default" }} />
+                    <input type="checkbox" checked={!!s.isDriver} disabled={!isOwner || s.viewRole === "cast"} onChange={() => toggleDriver(s.id)} style={{ width: 17, height: 17, cursor: isOwner ? "pointer" : "default" }} />
                   </td>
                   <td style={{ padding: "8px 10px", fontSize: 11 }}>{s.isDriver ? <span style={{ fontWeight: 700, color: (s.shift || "day") === "night" ? "#5C6BC0" : "#E08A1E" }}>{DRIVER_SHIFT[s.shift || "day"]}</span> : <span style={{ color: COLORS.textSub }}>-</span>}</td>
                   <td style={{ padding: "8px 10px", fontSize: 12.5, color: COLORS.textMain, whiteSpace: "nowrap" }}>{s.isDriver ? (s.car || "-") : "-"}</td>
+                  <td style={{ padding: "8px 10px", fontSize: 12, textAlign: "center", color: hasWebAccess(s) ? COLORS.green : COLORS.textSub, fontWeight: 700 }}>{hasWebAccess(s) ? "✓" : "-"}</td>
                   <td style={{ padding: "8px 10px", fontSize: 12, color: COLORS.textSub, fontFamily: "'JetBrains Mono', monospace" }}>{s.loginId || "-"}</td>
                   <td style={{ padding: "8px 10px", fontSize: 11.5, color: COLORS.textSub, whiteSpace: "nowrap" }}>{s.isDriver ? fmtLastLogin(s.lastLoginAt) : "-"}</td>
                   <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
@@ -226,20 +266,27 @@ export function StaffRegisterForm({ staff, setStaff, isOwner, myStaffId }) {
           <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain, marginBottom: 14 }}>スタッフ登録</div>
           <TextField label="氏名" value={name} onChange={setName} placeholder="例: 田中" />
           <SelectField label="権限グループ" value={viewRole} onChange={setViewRoleField} options={ROLE_KEYS} optionLabels={ROLE_OPTION_LABELS} />
-          <DriverCheck checked={isDriver} onChange={setIsDriver} />
-          {isDriver && (
+          {viewRole === "cast" ? (
+            <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>キャストはキャストアプリのみログインできます(管理システム・スタッフポータルには入れません)。</div>
+          ) : (
             <>
-              <ShiftButtons value={shift} onChange={setShift} />
-              <TextField label="車両番号(空欄可)" value={car} onChange={setCar} placeholder="例: 5号車" />
+              <DriverCheck checked={isDriver} onChange={(v) => { setIsDriver(v); setWeb(!v); }} />
+              {isDriver && (
+                <>
+                  <ShiftButtons value={shift} onChange={setShift} />
+                  <TextField label="車両番号(空欄可)" value={car} onChange={setCar} placeholder="例: 5号車" />
+                </>
+              )}
+              {viewRole === "operator" && <WebCheck checked={web} onChange={setWeb} />}
             </>
           )}
-          <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・ドライバーアプリ共通)</div>
+          <div style={{ fontSize: 11, color: COLORS.textSub, margin: "10px 0 6px", fontWeight: 600 }}>ログイン情報(管理システム・スタッフポータル共通)</div>
           <div style={{ display: "flex", gap: 10 }}>
             <div style={{ flex: 1 }}><TextField label="ログインID" value={loginId} onChange={setLoginId} placeholder="例: tanaka" /></div>
             <div style={{ flex: 1 }}><TextField label="パスワード" value={password} onChange={setPassword} placeholder="半角英数字" type="password" /></div>
           </div>
           <PrimaryButton onClick={add}>スタッフを追加</PrimaryButton>
-          <div style={{ fontSize: 11, color: COLORS.textSub, marginTop: 8 }}>※ドライバーだけの人は権限を「ドライバーのみ」に、事務と兼務の人は「オペレーター」にして「ドライバー」にチェックを入れてください。</div>
+          <div style={{ fontSize: 11, color: COLORS.textSub, marginTop: 8 }}>※権限: 経営者=ポータルで全員のシフトが見える／スタッフ=ポータルで自分のシフトだけ／キャスト=キャストアプリのみ。ドライバーにチェックした人は、標準では「管理システム(PC画面)も使う」がオフになります(必要ならオンにしてください)。</div>
         </Card>
       )}
       {msg && <div style={{ marginTop: 10, fontSize: 12, color: msgErr ? COLORS.red : COLORS.green }}>{msg}</div>}
@@ -553,7 +600,7 @@ export function SecurityForm() {
 
 // 権限グループごとのタブ閲覧可否を管理(経営者のみ編集可能)
 export function ViewRolePermissionForm({ staff: allStaff, setStaff, isOwner }) {
-  const staff = allStaff.filter((s) => s.viewRole !== "driver"); // 「ドライバーのみ」は管理画面に入れないので表に出さない
+  const staff = allStaff.filter((s) => hasWebAccess(s)); // 管理システムを使う人だけ表に出す(キャスト・ポータルだけの人は除く)
   if (!isOwner) {
     return (
       <Card>
@@ -574,7 +621,7 @@ export function ViewRolePermissionForm({ staff: allStaff, setStaff, isOwner }) {
   return (
     <Card>
       <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.textMain, marginBottom: 6 }}>権限管理(経営者のみ変更可)</div>
-      <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>スタッフ一人ひとりごとに、どのタブを閲覧できるか設定できます。経営者は常に全タブ閲覧可能です。</div>
+      <div style={{ fontSize: 12, color: COLORS.textSub, marginBottom: 14 }}>スタッフ一人ひとりごとに、どのタブを閲覧できるか設定できます。経営者は常に全タブ閲覧可能です。管理システムを使う人だけが表に出ます(全部外すとログインできなくなり、この表から消えます。戻すときはスタッフ登録の編集で「管理システムも使う」にチェック)。</div>
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
@@ -583,7 +630,7 @@ export function ViewRolePermissionForm({ staff: allStaff, setStaff, isOwner }) {
               {staff.map((s) => (
                 <th key={s.id} style={{ textAlign: "center", padding: "8px 6px", fontSize: 11, color: COLORS.textSub, whiteSpace: "nowrap", minWidth: 64 }}>
                   {s.name}
-                  <div style={{ fontSize: 9.5, color: s.viewRole === "owner" ? COLORS.accent : COLORS.textSub, fontWeight: 700 }}>{s.viewRole === "owner" ? "経営者" : "オペレーター"}</div>
+                  <div style={{ fontSize: 9.5, color: s.viewRole === "owner" ? COLORS.accent : COLORS.textSub, fontWeight: 700 }}>{s.viewRole === "owner" ? "経営者" : "スタッフ"}</div>
                 </th>
               ))}
             </tr>

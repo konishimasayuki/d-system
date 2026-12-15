@@ -94,9 +94,8 @@ export const RESTRICTED_TAB_PASSWORD = "2911"; // 閲覧制限タブの解除パ
 // 役割別ビュー(初期値。経営者が設定画面から変更できる／実データはUpstashのviewrolesキーに保存)
 export const INITIAL_VIEW_ROLES = {
   owner: { label: "経営者", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "report", "accounting", "payout", "std", "driverschedule", "settings"] },
-  operator: { label: "オペレーター", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "driverschedule"] },
+  operator: { label: "スタッフ", tabs: ["dashboard", "timetable", "shift", "castlist", "hotels", "reservation", "uketsuke", "dispatch", "messages", "carlist", "customer", "media", "driverschedule"] },
   cast: { label: "キャスト", tabs: ["mypage"] },
-  driver: { label: "ドライバーのみ(管理画面なし)", tabs: ["driverpage"] },
 };
 // 後方互換用のエイリアス(旧コードがVIEW_ROLESを直接参照している箇所向け)
 export const VIEW_ROLES = INITIAL_VIEW_ROLES;
@@ -104,9 +103,16 @@ export const VIEW_ROLES = INITIAL_VIEW_ROLES;
 export function staffAllowedTabs(staffMember) {
   if (!staffMember) return INITIAL_VIEW_ROLES.operator.tabs;
   if (staffMember.viewRole === "owner") return INITIAL_VIEW_ROLES.owner.tabs;
-  if (staffMember.viewRole === "driver") return INITIAL_VIEW_ROLES.driver.tabs;
+  if (staffMember.viewRole === "cast") return []; // キャストは管理システムに入れない(キャストアプリのみ)
   if (Array.isArray(staffMember.allowedTabs)) return staffMember.allowedTabs;
   return INITIAL_VIEW_ROLES.operator.tabs;
+}
+
+// 管理システム(PC画面)にログインできるか: 経営者は常に可。スタッフは閲覧タブが1つ以上ある人。キャストは不可
+export function hasWebAccess(s) {
+  if (!s || s.viewRole === "cast") return false;
+  if (s.viewRole === "owner") return true;
+  return !(Array.isArray(s.allowedTabs) && s.allowedTabs.length === 0);
 }
 
 // ============================================================
@@ -972,16 +978,30 @@ export const INITIAL_CUSTOMERS = Array.from({ length: 60 }, (_, i) => {
 // 状態・エリア・時給は持たない(待機中・時給0扱いの既定値だけ補う)。
 // 旧ドライバーのIDを引き継いだ人は driverId を持ち、スケジュール・メッセージ・予約との紐付けを保つ。
 export function deriveDrivers(staff) {
-  return (Array.isArray(staff) ? staff : []).filter((s) => s && s.isDriver).map((s) => ({
+  return (Array.isArray(staff) ? staff : []).filter((s) => s && s.isDriver && s.viewRole !== "cast").map((s) => ({
     status: "waiting", area: "", note: "", wage: 0, hours: 0, pos: { x: 50, y: 50 },
     car: "", shift: "day",
     ...s, id: s.driverId || s.id,
   }));
 }
+// スタッフポータルにログインできる人(経営者・スタッフ。キャストは不可)。IDは旧ドライバーIDを引き継ぐ
+export function portalPeople(staff) {
+  return (Array.isArray(staff) ? staff : []).filter((s) => s && s.viewRole !== "cast").map((s) => ({ ...s, id: s.driverId || s.id }));
+}
+// 権限は「経営者・スタッフ・キャスト」の3つ。旧「ドライバーのみ」は スタッフ(管理画面の閲覧タブなし)へ置き換える(変更が無ければ null)
+export function normalizeStaffRoles(staff) {
+  if (!Array.isArray(staff)) return null;
+  let changed = false;
+  const next = staff.map((s) => {
+    if (s && s.viewRole === "driver") { changed = true; return { ...s, viewRole: "operator", allowedTabs: [], isDriver: true }; }
+    return s;
+  });
+  return changed ? next : null;
+}
 // 旧「ドライバー登録」のデータをスタッフへ取り込む(変更が無ければ null)。
 //  ・すでに取り込み済み(同じIDがある)ものは何もしない
 //  ・ログインIDが同じスタッフがいれば、その人にドライバー情報を足して1人に統合(パスワードはスタッフ側を優先)
-//  ・それ以外は「ドライバーのみ(管理画面なし)」のスタッフとして追加
+//  ・それ以外は「スタッフ(管理画面の閲覧タブなし)」+ドライバーとして追加
 export function mergeDriversIntoStaff(staff, legacy) {
   const old = Array.isArray(legacy) ? legacy : [];
   if (old.length === 0) return null;
@@ -993,7 +1013,7 @@ export function mergeDriversIntoStaff(staff, legacy) {
     const extra = { isDriver: true, car: d.car || "", shift: d.shift || "day", ...(d.lastLoginAt ? { lastLoginAt: d.lastLoginAt } : {}) };
     const i = d.loginId ? next.findIndex((s) => s.loginId && s.loginId === d.loginId) : -1;
     if (i >= 0) next[i] = { ...next[i], ...extra, driverId: d.id };
-    else next.push({ id: d.id, name: d.name || "", viewRole: "driver", loginId: d.loginId || "", password: d.password || "", ...extra });
+    else next.push({ id: d.id, name: d.name || "", viewRole: "operator", allowedTabs: [], loginId: d.loginId || "", password: d.password || "", ...extra });
     changed = true;
   });
   return changed ? next : null;

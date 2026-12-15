@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { loadGoogleMaps, HOTEL_COORDS, OFFICE_LATLNG } from "./mapsLoader.js";
-import { deriveDrivers, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
+import { deriveDrivers, portalPeople, mergeDriversIntoStaff, isoDate, buildDispatchJobs, advanceJobStatus, castFullName, fmtHour, JOB_STATUS, coordForHotelName, staffThreadId, castThreadId, fetchThread, sendMessage, unreadCount, markThreadRead, fetchUketsukeSheet, isNotifyEnabled, enableNotifications, disableNotifications, notifyNewMessage } from "./shared.jsx";
 import { useDriverSchedule, getCell, mondayWeek, cellText } from "./tabs/StaffScheduleTab.jsx";
 import { usePing } from "./realtimePing.js";
 import { SHEETS, W, Th, computeShimeiCounts, METHOD_BG, NET_BG } from "./tabs/UketsukeTab.jsx";
@@ -779,7 +779,7 @@ function CastApp({ theme, onLogout, casts, drivers, reservations, castId, update
 // ドライバーポータル
 // ============================================================
 
-function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservations, driverId, updateReservations }) {
+function DriverApp({ theme, onLogout, casts, drivers, people, hotels, office, reservations, driverId, updateReservations }) {
   const [tab, setTab] = useState("jobs");
   const [filter, setFilter] = useState("すべて");
   const [toast, setToast] = useState("");
@@ -788,10 +788,11 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
   const { schedule, loaded: scheduleLoaded } = useDriverSchedule({ live: true });
   const showToast = (m) => { setToast(m); setTimeout(() => setToast(""), 2200); };
 
-  const me = drivers.find((d) => d.id === driverId);
-  const myCar = me?.car;
+  const me = (people || drivers).find((d) => d.id === driverId);
+  const isOwner = me?.viewRole === "owner"; // 経営者: シフト・受付表を全員分/常に閲覧できる。スタッフ: 自分のシフトだけ
+  const myCar = me?.isDriver ? me.car : undefined;
   const todayStr = isoDate(new Date());
-  const allJobs = buildDispatchJobs(reservations, todayStr).filter((j) => j.driverCar === myCar);
+  const allJobs = myCar ? buildDispatchJobs(reservations, todayStr).filter((j) => j.driverCar === myCar) : [];
   const nextJob = allJobs.find((j) => j.jobStatus !== "arrived");
   const restJobs = allJobs.filter((j) => j.id !== nextJob?.id);
 
@@ -890,14 +891,16 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
       )}
 
       {tab === "shift" && (() => {
-        // 本部の「スタッフスケジュール」と同じ形式(月〜日・日メモ・メモ・色)で、自分の分を表示する
+        // 本部の「スタッフスケジュール」と同じ形式(月〜日・日メモ・メモ・色)。経営者は全員分、スタッフは自分の分だけ表示する
         const days = mondayWeek(weekOffset);
         const mondayStr = isoDate(days[0]);
         const WD = ["日", "月", "火", "水", "木", "金", "土"];
         const heads = schedule?._head || {};
-        const memo = schedule?.[driverId]?.[`memo:${mondayStr}`]?.note || "";
+        const rows = isOwner ? drivers : (me ? [me] : []);
         const COL = 78;
         const nav = { padding: "6px 12px", borderRadius: 8, border: `1px solid ${LINE}`, background: "#FFF", color: INK, fontWeight: 700, fontSize: 13, cursor: "pointer" };
+        const memoOf = (id) => schedule?.[id]?.[`memo:${mondayStr}`]?.note || "";
+        const NAME_W = 84, MEMO_W = 120;
         return (
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, marginBottom: 8 }}>
@@ -908,14 +911,17 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
               </div>
               <button onClick={() => setWeekOffset((w) => w + 1)} style={nav}>翌週 →</button>
             </div>
-            <Eyebrow>自分のスケジュール</Eyebrow>
+            <Eyebrow>{isOwner ? "全員のスケジュール" : "自分のスケジュール"}</Eyebrow>
             {!scheduleLoaded ? (
               <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>読み込み中…</div>
+            ) : rows.length === 0 ? (
+              <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: 20 }}>表示できるスケジュールがありません。</div>
             ) : (
               <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", borderRadius: 12, border: `1px solid ${LINE}`, background: "#FFF" }}>
-                <table style={{ borderCollapse: "collapse", minWidth: COL * 7, width: "100%", tableLayout: "fixed" }}>
+                <table style={{ borderCollapse: "separate", borderSpacing: 0, minWidth: (isOwner ? NAME_W + MEMO_W : 0) + COL * 7, width: "100%", tableLayout: "fixed" }}>
                   <thead>
                     <tr>
+                      {isOwner && <th style={{ width: NAME_W, position: "sticky", left: 0, zIndex: 2, background: "#F4F6F9", padding: "7px 4px", fontSize: 11, color: SUB }}>名前</th>}
                       {days.map((d) => {
                         const today = isoDate(d) === isoDate(new Date());
                         const wd = d.getDay();
@@ -925,38 +931,45 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
                           </th>
                         );
                       })}
+                      {isOwner && <th style={{ width: MEMO_W, padding: "7px 4px", fontSize: 11, color: SUB, background: "#F4F6F9", borderLeft: `1px solid ${LINE}` }}>メモ</th>}
                     </tr>
                     <tr>
+                      {isOwner && <th style={{ position: "sticky", left: 0, zIndex: 2, background: "#FAFBFD", borderBottom: `1px solid ${LINE}`, padding: "3px 4px", fontSize: 10, color: SUB, fontWeight: 600 }}>日メモ</th>}
                       {days.map((d) => (
-                        <th key={isoDate(d)} style={{ padding: "3px 3px", fontSize: 10, fontWeight: 600, color: SUB, background: "#FAFBFD", borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, minHeight: 18, wordBreak: "break-all", lineHeight: 1.25 }}>
+                        <th key={isoDate(d)} style={{ padding: "3px 3px", fontSize: 10, fontWeight: 600, color: SUB, background: "#FAFBFD", borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, wordBreak: "break-all", lineHeight: 1.25 }}>
                           {heads[isoDate(d)]?.note || "\u00a0"}
                         </th>
                       ))}
+                      {isOwner && <th style={{ background: "#FAFBFD", borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}` }} />}
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      {days.map((d) => {
-                        const ds = isoDate(d);
-                        const cell = schedule?.[driverId]?.[ds];
-                        const t = cellText(schedule, driverId, ds);
-                        const off = t.trim().startsWith("休");
-                        const noOT = /[✕✖×]/.test(t);
-                        return (
-                          <td key={ds} style={{ padding: "14px 3px", textAlign: "center", fontSize: 13.5, fontWeight: 800, borderLeft: `1px solid ${LINE}`, wordBreak: "break-all", lineHeight: 1.3, background: cell?.bg || (off ? "#F1F3F6" : noOT ? "#FFF3E0" : "#FFF"), color: cell?.fg || (off ? "#D92D20" : INK) }}>
-                            {t || <span style={{ color: SUB, fontWeight: 400 }}>-</span>}
-                          </td>
-                        );
-                      })}
-                    </tr>
+                    {rows.map((p) => (
+                      <tr key={p.id}>
+                        {isOwner && <td style={{ position: "sticky", left: 0, zIndex: 1, background: "#FFF", padding: "10px 6px", fontSize: 12.5, fontWeight: 700, color: INK, borderBottom: `1px solid ${LINE}`, wordBreak: "break-all" }}>{p.name}</td>}
+                        {days.map((d) => {
+                          const ds = isoDate(d);
+                          const cell = schedule?.[p.id]?.[ds];
+                          const t = cellText(schedule, p.id, ds);
+                          const off = t.trim().startsWith("休");
+                          const noOT = /[✕✖×]/.test(t);
+                          return (
+                            <td key={ds} style={{ padding: isOwner ? "10px 3px" : "14px 3px", textAlign: "center", fontSize: isOwner ? 12.5 : 13.5, fontWeight: 800, borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, wordBreak: "break-all", lineHeight: 1.3, background: cell?.bg || (off ? "#F1F3F6" : noOT ? "#FFF3E0" : "#FFF"), color: cell?.fg || (off ? "#D92D20" : INK) }}>
+                              {t || <span style={{ color: SUB, fontWeight: 400 }}>-</span>}
+                            </td>
+                          );
+                        })}
+                        {isOwner && <td style={{ padding: "6px 6px", fontSize: 11, color: INK, borderLeft: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, lineHeight: 1.35, wordBreak: "break-all", whiteSpace: "pre-wrap" }}>{memoOf(p.id)}</td>}
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
-            {memo && (
+            {!isOwner && memoOf(driverId) && (
               <Card style={{ marginTop: 10, padding: "10px 12px" }}>
                 <div style={{ fontSize: 10.5, fontWeight: 700, color: SUB, marginBottom: 3 }}>メモ</div>
-                <div style={{ fontSize: 13, color: INK, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{memo}</div>
+                <div style={{ fontSize: 13, color: INK, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{memoOf(driverId)}</div>
               </Card>
             )}
             <div style={{ fontSize: 10.5, color: SUB, textAlign: "center", marginTop: 8 }}>※シフトの閲覧のみできます(横にスクロールできます)。<b>✕</b>は残業不可の印です。変更が必要な場合は事務所にご連絡ください。</div>
@@ -967,7 +980,7 @@ function DriverApp({ theme, onLogout, casts, drivers, hotels, office, reservatio
       {tab === "uketsuke" && (
         !scheduleLoaded ? (
           <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: "60px 20px" }}>読み込み中…</div>
-        ) : isWorkingToday ? (
+        ) : (isOwner || isWorkingToday) ? (
           <UketsukeViewer theme={theme} myName={me?.name} casts={casts} active={tab === "uketsuke"} />
         ) : (
           <div style={{ textAlign: "center", color: SUB, fontSize: 13, padding: "60px 20px" }}>
@@ -1111,7 +1124,7 @@ export default function PortalApp() {
   const [authed, setAuthed] = useState(initialLogin.authed);
   const [driverId, setDriverId] = useState(initialLogin.driverId);
   const [castId, setCastId] = useState(initialLogin.castId);
-  const [data, setData] = useState({ casts: [], drivers: [], hotels: [], office: null, reservations: [], loaded: false });
+  const [data, setData] = useState({ casts: [], drivers: [], people: [], hotels: [], office: null, reservations: [], loaded: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -1123,9 +1136,11 @@ export default function PortalApp() {
       if (cancelled) return;
       // ドライバー = スタッフ登録で「ドライバー」にチェックの人。まだ旧データが残っていれば(管理画面で移行される前)、その分も一時的に含める
       const staffList = Array.isArray(staff) ? staff : [];
-      const drivers = deriveDrivers(mergeDriversIntoStaff(staffList, Array.isArray(legacyDrivers) ? legacyDrivers : []) || staffList);
+      const merged = mergeDriversIntoStaff(staffList, Array.isArray(legacyDrivers) ? legacyDrivers : []) || staffList;
+      const drivers = deriveDrivers(merged);
+      const people = portalPeople(merged); // スタッフポータルにログインできる人(経営者・スタッフ。キャストは不可)
       setData({
-        casts: casts || [], drivers, hotels: hotels || [], office: office || null,
+        casts: casts || [], drivers, people, hotels: hotels || [], office: office || null,
         reservations: reservations || [], loaded: true,
       });
     })();
@@ -1144,7 +1159,7 @@ export default function PortalApp() {
   const theme = THEMES[app];
 
   if (!authed) {
-    return <Login theme={theme} app={app} drivers={data.drivers} casts={data.casts} onLogin={(id) => {
+    return <Login theme={theme} app={app} drivers={data.people} casts={data.casts} onLogin={(id) => {
       setAuthed(true);
       if (app === "driver" && id) setDriverId(id);
       if (app === "cast" && id) setCastId(id);
@@ -1162,7 +1177,7 @@ export default function PortalApp() {
   if (app === "driver" && !driverId) {
     return (
       <IdentityPicker theme={theme} title="あなたを選択してください"
-        options={data.drivers.map((d) => ({ value: d.id, label: d.name }))}
+        options={data.people.map((d) => ({ value: d.id, label: d.name }))}
         onPick={(id) => { setDriverId(id); saveLoginState(app, { authed: true, driverId: id, castId: null }); }}
       />
     );
@@ -1180,5 +1195,5 @@ export default function PortalApp() {
 
   return app === "cast"
     ? <CastApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} reservations={data.reservations} castId={castId} updateReservations={updateReservations} />
-    : <DriverApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} hotels={data.hotels} office={data.office} reservations={data.reservations} driverId={driverId} updateReservations={updateReservations} />;
+    : <DriverApp theme={theme} onLogout={logout} casts={data.casts} drivers={data.drivers} people={data.people} hotels={data.hotels} office={data.office} reservations={data.reservations} driverId={driverId} updateReservations={updateReservations} />;
 }
